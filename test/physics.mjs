@@ -1,0 +1,51 @@
+// node test/physics.mjs : the car must behave like a car
+import assert from 'node:assert/strict';
+import { buildTrack, HW, EDGE } from '../js/track.js';
+const WALL = HW + EDGE;
+import { Car, Driver, collide, keySteer, H } from '../js/physics.js';
+const T = buildTrack(), only = process.argv[2], ok = (n, f) => { if (only && !n.includes(only)) return; console.log('ok  ', n, '->', f() ?? ''); };
+const run = (c, s, f) => { for (let t = 0; t < s; t += H) { f?.(t); c.step(); assert(Number.isFinite(c.p.x + c.v.x + c.w.x + c.q.x), 'NaN'); } };
+const hold = c => { const k = c.idx; c.in.steer = 0; };
+
+ok('parked car stays put', () => { const c = new Car(T); c.reset(T.startS, 2); const x = c.p.clone(); run(c, 4); assert(c.p.distanceTo(x) < .25, c.p.distanceTo(x)); assert(c.v.length() < .05); return `${(c.p.distanceTo(x) * 100).toFixed(1)} cm, comp ${c.wheels.map(w => w.comp.toFixed(3))}`; });
+ok('acceleration and top speed', () => {
+  const c = new Car(T), D = new Driver(c, 9); c.reset(T.startS - 300, 0); let t100 = 0, t200 = 0, top = 0; const g = [];
+  run(c, 14, t => { D.update(H, []); c.in.gas = 1; c.in.brake = 0; c.in.nitro = false; if (!t100 && c.kmh >= 100) t100 = t; if (!t200 && c.kmh >= 200) t200 = t; if (c.s < 900 || c.s > 4000) top = Math.max(top, c.kmh); });
+  assert(t100 > 2 && t100 < 4, '0-100 ' + t100); assert(t200 > 5 && t200 < 11, '0-200 ' + t200); return `0-100 ${t100.toFixed(2)} s, 0-200 ${t200.toFixed(2)} s, reached ${top | 0} km/h`;
+});
+ok('braking', () => { const c = new Car(T); c.reset(T.startS, 0, 55.5); const s = c.p.clone(); let t = 0; while (c.fwd > .5 && t < 12) { c.in.brake = 1; c.step(); t += H; } const d = c.p.distanceTo(s); assert(d > 80 && d < 160, d); return `200-0 in ${d | 0} m, ${t.toFixed(1)} s`; });
+ok('clean AI lap', () => {
+  const c = new Car(T), D = new Driver(c, .97); c.reset(T.startS, 0, 40); let dist = 0, t = 0, walls = 0, up = 1, alat = 0, air = 0;
+  while (dist < T.len && t < T.len / 25) { D.update(H, []); c.step(); dist += c.advance; t += H; walls += c.hits.filter(h => h.kind === 'wall').length; c.hits.length = 0; up = Math.min(up, c.up); alat = Math.max(alat, Math.abs(c.fwd * c.w.y)); }
+  assert(dist >= T.len, `lap not finished, at ${c.s | 0} m`); assert(up > .8); assert(walls < 400, 'wall contacts ' + walls); return `${t.toFixed(1)} s, wall contact frames ${walls}, peak ${(alat / 9.81).toFixed(2)} g`;
+});
+ok('ramp jump lands on its wheels', () => {
+  const o = []; for (const r of T.ramps) for (const v of [30, 55, 80]) { const c = new Car(T); c.reset(r.s - 25, r.d, v); let air = 0, up = 1; run(c, 4.5, () => { c.in.gas = .6; air = Math.max(air, c.air); up = Math.min(up, c.up); }); assert(c.up > .85, `ends upright ${c.up}`); assert(up > .6, `min up ${up}`); o.push(`${v * 3.6 | 0} km/h: ${air.toFixed(2)} s`); } return o.join(', ');
+});
+ok('drift holds an angle and keeps speed', () => {
+  const c = new Car(T); let s = 0; while (Math.abs(T.kappa[s]) < .009) s++; c.reset(s * T.ds - 20, 0, 46); const dir = Math.sign(T.kappa[s]); let b = 0, bmax = 0, k = 0;
+  run(c, 3, t => { c.in.gas = 1; c.in.hand = t < .35; c.in.steer = dir * .8; if (t > .8) { b += Math.abs(c.beta); k++; } bmax = Math.max(bmax, Math.abs(c.beta)); });
+  assert(b / k > .15, 'mean angle ' + b / k); assert(bmax < 1.15, 'spun ' + bmax); assert(c.fwd > 18, 'speed ' + c.fwd); return `mean ${(b / k * 57.3).toFixed(0)} deg, max ${(bmax * 57.3).toFixed(0)} deg, exit ${c.kmh | 0} km/h`;
+});
+ok('random inputs never escape or explode', () => {
+  let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, cars = Array.from({ length: 6 }, (_, i) => { const c = new Car(T); c.reset(i * 700, 0, 30); return c; }); let mx = 0, resets = 0;
+  for (let t = 0; t < 30; t += H) for (const c of cars) { if (rnd() < .01) Object.assign(c.in, { steer: rnd() * 2 - 1, gas: rnd(), brake: rnd() > .8 ? 1 : 0, hand: rnd() > .85, nitro: rnd() > .5 }); c.step(); c.hits.length = 0; if (c.stuck > 1.6) { c.reset(c.s, 0); resets++; } mx = Math.max(mx, Math.abs(c.d)); assert(c.v.length() < 160 && Number.isFinite(c.p.y)); }
+  assert(mx < WALL + 1, mx); return `max |d| ${mx.toFixed(2)} of ${WALL}, resets ${resets}`;
+});
+ok('six-car pack finishes a lap', () => {
+  const cars = Array.from({ length: 6 }, (_, i) => { const c = new Car(T); c.reset(T.startS - i * 9, i % 2 ? 2.6 : -2.6); c.dist = 0; return c; }), D = cars.map((c, i) => new Driver(c, .98 - i * .015)); let t = 0, bumps = 0, resets = 0;
+  while (t < T.len / 30 && cars.some(c => c.dist < T.len)) { cars.forEach((c, i) => { D[i].update(H, cars); c.step(); c.dist += c.advance; c.hits.length = 0; if (c.stuck > 2) { c.reset(c.s, 0); resets++; } if (c.dist >= T.len && !c.t) c.t = t; }); for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) if (collide(cars[i], cars[j]) > 1) bumps++; t += H; }
+  assert(cars.every(c => c.t), 'unfinished: ' + cars.map(c => c.dist | 0)); return `laps ${cars.map(c => c.t.toFixed(1))}, bumps ${bumps}, resets ${resets}`;
+});
+ok('playable on a keyboard: a person tapping keys', () => {        // on/off keys, decisions only 6 times a second
+  const o = []; for (const skill of [.85, .97]) {
+    const c = new Car(T), D = new Driver(c, skill); c.reset(T.startS, 0, 30); let st = 0, t = 0, dist = 0, hit = new Set, resets = 0, k = 0, key = 0, gas = 1, brake = 0;
+    while (dist < T.len && t < T.len / 25) {
+      if (k++ % 40 === 0) { D.update(.16, []); const s = c.in.steer; key = Math.abs(s) < .16 || (Math.abs(st) > Math.abs(s) + .12 && st * s > 0) ? 0 : Math.sign(s); gas = c.in.gas > .25 ? 1 : 0; brake = c.in.brake > .3 ? 1 : 0; }
+      Object.assign(c.in, { gas, brake, nitro: false, hand: false }); if (k % 4 === 0) st = keySteer(c, key, st, H * 4); c.in.steer = st; c.step(); dist += c.advance; t += H; for (const h of c.hits) if (h.kind === 'wall' && h.power > 2) hit.add(Math.round(c.s / 60)); c.hits.length = 0; if (c.stuck > 1.7) { c.reset(c.s, 0, 14); resets++; }
+    } assert(dist >= T.len, 'unfinished'); assert.equal(resets, 0); assert(hit.size <= 2, 'hard wall hits ' + hit.size); o.push(`${t.toFixed(1)} s with ${hit.size} knocks`); } return o.join(', ');
+});
+ok('keys up: the car follows the road', () => { const c = new Car(T); c.reset(T.startS, 2, 35); let st = 0, m = 0, k = 0; run(c, 25, () => { c.in.gas = c.fwd < 35 ? .7 : 0; if (k++ % 4 === 0) st = keySteer(c, 0, st, H * 4); c.in.steer = st; for (const h of c.hits) m = Math.max(m, h.kind === 'wall' ? h.power : 0); c.hits.length = 0; }); assert(m < 3, 'hit wall at ' + m); return `25 s hands-off at ${c.kmh | 0} km/h, hardest touch ${m.toFixed(1)} m/s`; });
+ok('clipping a ramp with one side does not end on the roof', () => {
+  let worst = 1; for (const r of T.ramps) for (const v of [40, 60, 78]) for (const e of [-1, 1]) { const c = new Car(T); c.reset(r.s - 8, r.d + e * r.hw, v); run(c, 3, () => { c.in.gas = .5; }); worst = Math.min(worst, c.up); assert(c.up > .8, `ramp ${r.s | 0} at ${v} m/s ends at ${c.up.toFixed(2)}`); } return `worst upright ${worst.toFixed(2)}`;
+});

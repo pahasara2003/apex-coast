@@ -1,0 +1,91 @@
+// Everything flat on top of the 3D picture: race graphics, menu course profile and results. The numbers come from timing.js.
+import { fmt } from './timing.js';
+const $ = i => document.getElementById(i), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), sign = (t, d = 3) => (t < 0 ? '−' : '+') + Math.abs(t).toFixed(d);
+export const PLACES = [['Sea cliffs', 0], ['Mountain pass', 3238], ['Farmland', 5138], ['Highway', 6728], ['Harbor', 8258]];                            // metres from the start line
+// One flat emblem per driver, drawn on a 16 x 16 grid
+const MARKS = { YOU: 'M8 .5 15.5 8 8 15.5.5 8ZM8 5 5 8l3 3 3-3Z', VEL: 'M7 1v14H1C5 11 7 6 7 1Zm2 4c0 4 2 7 6 10H9Z', MAR: 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z', ISI: 'M1.5 9.5a6.5 6.5 0 0 1 13 0ZM1.5 11.5h13V14h-13Z', QUI: 'M15 1C6 1.5 1.5 7 1 15l3.5-3.5C11 11.5 15 8 15 1Z', TAM: 'M1 2h4l4.5 6L5 14H1l4.5-6ZM7.5 2h3L15 8l-4.5 6h-3L12 8Z' };
+const mark = (code, tone) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'mark'); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--tone', tone); p.setAttribute('d', MARKS[code]); p.setAttribute('fill-rule', 'evenodd'); s.append(p); return s; };
+const placeAt = d => PLACES.findLast(p => d >= p[1]) || PLACES[0], ROW = 2.15, MORE = .7;
+
+export function buildHud(T, timing, cars, info) {                                                              // info: { car, name, code, tone } for each car
+  const me = cars[0], who = new Map(cars.map((c, i) => [c, info[i]])), last = {}, km = d => (d / 1000).toFixed(1);
+  const set = (id, v) => { if (last[id] !== v) { last[id] = v; $(id).textContent = v; } }, css = (id, k, v) => { if (last[id + k] !== v) { last[id + k] = v; $(id).style.setProperty(k, v); } }, cls = (id, v) => { if (last[id + '.'] !== v) { last[id + '.'] = v; $(id).className = v; } };
+
+  // Height of the road, start line to start line, used by the race panel, the menu and the results
+  const H = Array.from({ length: 221 }, (_, i) => T.py[Math.floor(((T.startS + i / 220 * T.len) % T.len) / T.ds) % T.n]), top = Math.max(...H), low = Math.min(...H);
+  const ridge = (x0, w, y0, h, n = 1) => Array.from({ length: n }, (_, l) => H.map((y, i) => `${(x0 + (l + i / 220) * w / n).toFixed(1)} ${(y0 + h - (y - low) / (top - low) * h).toFixed(1)}`)).flat().join('L');
+
+  // ---- timing tower: places change at once, gaps twice a second and to a tenth, as on television ----
+  const rows = info.map((d, i) => { const r = el('div', i ? 'car' : 'car me'), g = el('span', 'gap'), p = el('span', 'pos'), t = el('i', 'note'), m = mark(d.code, d.tone); r.append(p, m, el('span', 'code', d.code), t, g); $('rows').append(r); return { r, g, p, t, m, at: -1, top: -1, until: 0 }; });
+  let toLeader = false, held = 0, shown = 6;
+  function tower(order, clock, racing, gaps) {
+    const pos = order.indexOf(me) + 1;
+    order.forEach((c, i) => {
+      const w = rows[cars.indexOf(c)], moved = w.at !== i, y = i * ROW + (i >= pos ? MORE : 0); if (w.top !== y) { w.top = y; w.r.style.transform = `translateY(${y}em)`; }
+      if (moved) { if (w.at >= 0 && racing && clock > 1) { w.t.className = i < w.at ? 'note up' : 'note down'; w.until = clock + 2.5; } w.at = i; w.p.textContent = i + 1; w.r.classList.toggle('first', !i); }
+      if (!gaps && !moved) return; if (w.until && clock > w.until) w.until = 0; if (!w.until) { const k = timing.fast.car === c && timing.laps > 1 ? 'note quick' : 'note'; if (w.t.className !== k) w.t.className = k; }
+      const g = !i ? (toLeader ? 'Leader' : 'Interval') : clock < 6 && !c.time ? '' : sign(timing.gap(order[toLeader ? 0 : i - 1], c, clock), 1); if (w.text !== g) { w.text = g; w.g.textContent = g; }
+    });
+    const lap = Math.min(me.lap + 1, timing.laps); if (last.lap !== lap * 10 + timing.laps) { last.lap = lap * 10 + timing.laps; $('lapno').replaceChildren('Lap ', el('b', '', lap), `/${timing.laps}`); }
+    if (pos === shown) held = 0; else if (++held > 5) { held = 0; if (racing && clock > 3) { const up = pos < shown, o = order[up ? pos : pos - 2]; say(up ? `P${pos}, past ${who.get(o).name}` : `${who.get(o).name} takes P${pos - 1}`, up ? 'good' : 'bad'); } shown = pos; }
+  }
+
+  // ---- lap card ----
+  const cells = [0, 1, 2].map(n => { const c = el('div', 'sector'), v = el('b', '', '–'); c.append(el('span', '', `Sector ${n + 1}`), v); $('sectors').append(c); return { c, v }; }); let keep = 0;
+  function lapCard(clock) {
+    const n = me.sec.length % 3, t = me.time ? me.done.at(-1) : clock - me.lapStart, hold = !n && me.sec.length && clock < me.lapStart + 5, base = me.sec.length - (hold || me.time ? 3 : n);       // a finished lap stays up for five seconds
+    set('laptime', fmt(hold ? me.done.at(-1) : t, hold || me.time ? 3 : 1)); const d = hold || me.time ? keep : timing.delta(me, clock); if (!hold && !me.time) keep = me.sec.length % 3 === 2 ? d : keep;
+    set('delta', d === null || d === undefined ? '' : sign(d, 2)); cls('delta', d < 0 ? 'good' : 'bad');
+    cells.forEach((c, i) => { const v = me.sec[base + i], s = v !== undefined ? v.toFixed(3) : i === n && !hold ? (clock - me.mark).toFixed(1) : '–', g = v !== undefined ? 'sector ' + timing.grade(me, i, v) : i === n ? 'sector now' : 'sector'; if (c.s !== s) { c.s = s; c.v.textContent = s; } if (c.g !== g) { c.g = g; c.c.className = g; } });
+    set('bestlap', timing.record ? fmt(timing.record.lap) : 'Not set');
+  }
+
+  // ---- course map and profile ----
+  let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const pts = []; for (let i = 0; i < T.n; i += 12) { pts.push([T.px[i], T.pz[i]]); x0 = Math.min(x0, T.px[i]); x1 = Math.max(x1, T.px[i]); z0 = Math.min(z0, T.pz[i]); z1 = Math.max(z1, T.pz[i]); }
+  const S = 200 / (x1 - x0), MW = 212, MH = (z1 - z0) * S + 12, X = x => (x - x0) * S + 6, Z = z => (z - z0) * S + 6, line = 'M' + pts.map(p => `${X(p[0]).toFixed(1)} ${Z(p[1]).toFixed(1)}`).join('L') + 'Z', iS = Math.floor(T.startS / T.ds);
+  const course = `<path class="edge" d="${line}"/><path class="way" d="${line}"/><path class="flag" d="M${X(T.px[iS] - T.rx[iS] * 34)} ${Z(T.pz[iS] - T.rz[iS] * 34)}L${X(T.px[iS] + T.rx[iS] * 34)} ${Z(T.pz[iS] + T.rz[iS] * 34)}"/>`;
+  $('map').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}">${course}</svg>`; $('mapbig').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}">${course}</svg>`;
+  $('map').style.aspectRatio = MW / MH; const dots = info.map((d, i) => { const o = el('i', i ? 'dot' : 'dot me'); o.style.setProperty('--tone', d.tone); return o; }); $('map').append(...[...dots].reverse());
+  const slice = (w, h) => `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path class="ground" d="M0 ${h}L${ridge(0, w, 4, h - 6)}L${w} ${h}Z"/><path class="crest" d="M${ridge(0, w, 4, h - 6)}"/></svg>`; $('slope').innerHTML = slice(212, 24) + '<i id="here"></i>';
+  let w = 0, h = 0; const size = () => { w = $('map').clientWidth; h = $('map').clientHeight; }; addEventListener('resize', size);                    // measured once: asking every frame forces a page layout
+  function map() {
+    cars.forEach((c, i) => dots[i].style.transform = `translate(${(X(c.p.x) / MW * w).toFixed(1)}px,${(Z(c.p.z) / MH * h).toFixed(1)}px)`);
+    const d = ((me.prog % T.len) + T.len) % T.len; css('here', 'left', (d / T.len * 100).toFixed(1) + '%'); set('place', me.prog < 0 ? 'Start line' : placeAt(d)[0]); set('togo', `${km(Math.max(0, T.len * timing.laps - me.prog))} km to go`);
+  }
+
+  // ---- speed: the glass shader draws the arcs from gauge(), only the figures are text ----
+  let v0 = 0, gx = 0, gy = 0, then = 0, rpm = 0, gas = 0, brake = 0;
+  const speed = () => { set('kmh', Math.round(Math.max(0, me.kmh))); set('gear', me.fwd < -.5 ? 'R' : me.gear + 1); set('nosn', `Nitro ${Math.round(me.nitro)}`); set('gnum', Math.hypot(gx, gy).toFixed(1) + ' g'); };
+  function gauge(u, dt, clock) {
+    const k = 1 - Math.exp(-dt * 22), I = me.in; rpm += (clamp(me.rpm / 9000, 0, 1) - rpm) * k; gas += (I.gas - gas) * k; brake += ((I.hand ? 1 : I.brake) - brake) * k; u.dial.value.set(rpm, gas, brake, clamp(me.nitro / 100, 0, 1)); u.on.value = me.boost;
+    const t = clock - then; if (t > .012) { if (t < .5) { const q = 1 - Math.exp(-t * 7); gy += (clamp((me.fwd - v0) / t / 9.81, -2, 2) - gy) * q; gx += (clamp(me.fwd * me.w.y / 9.81, -2, 2) - gx) * q; } v0 = me.fwd; then = clock; } else if (t < 0) then = clock; u.g.value.set(-gx, gy);                                                                // the dot moves the way the driver is pushed
+  }
+
+  let quiet = 0; const say = (t, kind = '') => { $('say').replaceChildren(el('i', kind), t); $('say').hidden = false; clearTimeout(quiet); quiet = setTimeout(() => $('say').hidden = true, 2300); };
+  const lights = n => { if (last.lights === n) return; last.lights = n; $('lights').hidden = n < 0; [...$('lights').children].forEach((l, i) => l.className = i < n ? 'lit' : ''); };
+
+  // ---- results ----
+  let sig = '', beat = 0; function results(order, clock) {
+    const s = order.map(c => who.get(c).code + c.time.toFixed(3)).join(); if (s === sig) return; sig = s; const win = order[0], n = cars.length;
+    $('table').replaceChildren(...order.map((c, i) => {
+      const r = el('tr', c === me ? 'me' : ''), d = who.get(c), gain = d.grid - i - 1, name = el('td', 'name', d.name); const p = el('td', 'pos'); p.append(el('b', '', i + 1)); name.prepend(mark(d.code, d.tone));
+      const best = el('td', timing.fast.car === c ? 'num best' : 'num', c.best ? fmt(c.best) : '–'), move = el('td', gain > 0 ? 'num good' : gain < 0 ? 'num bad' : 'num', gain ? sign(gain, 0) : '–'); r.append(p, name, el('td', 'num', !c.time ? 'On track' : i ? sign(c.time - win.time) : fmt(c.time)), best, el('td', 'num opt', Math.round(c.top * 3.6)), move); return r;
+    }));
+    $('splits').replaceChildren(...[0, 1, 2].map(k => { const t = Math.min(...me.sec.filter((_, i) => i % 3 === k)), c = el('div', 'sector ' + timing.grade(me, k, t)); c.append(el('span', '', `${['Sea cliffs', 'Mountain pass', 'Farmland, highway'][k]}`), el('b', '', t.toFixed(3))); return c; }));
+    // Places by distance, drawn over the road's own profile
+    const W = Math.max(320, $('chart').clientWidth), Hh = Math.max(110, $('chart').clientHeight), L = 52, R = W - 52, x = d => L + (R - L) * clamp(d / (T.len * timing.laps), 0, 1), B = Hh - 24, y = p => 10 + (p - 1) / (n - 1) * (B - 20), hist = timing.history(cars), marks = timing.laps > 1 ? Array.from({ length: timing.laps }, (_, i) => [`Lap ${i + 1}`, i * T.len]) : PLACES;
+    $('chart').innerHTML = `<svg width="${W}" height="${Hh}" role="img" aria-label="Places by distance"><path class="ground" d="M${L} ${B}L${ridge(L, R - L, B * .25, B * .75, timing.laps)}L${R} ${B}Z"/>` + marks.map(([t, d]) => `<path class="tick" d="M${x(d)} 0V${Hh}"/><text x="${x(d) + 6}" y="${Hh - 4}">${t}</text>`).join('') + [...cars.keys()].reverse().map(i => { const q = hist[i], a = q[0], b = q.at(-1); return a ? `<g style="--tone:${info[i].tone}"${i ? '' : ' class="me"'}><path d="M${q.map(p => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('L')}"/><text x="${L - 8}" y="${y(a[1]) + 4}" text-anchor="end">${info[i].code}</text>${cars[i].time ? `<text x="${R + 8}" y="${y(b[1]) + 4}">${info[i].code}</text>` : ''}</g>` : ''; }).join('') + '</svg>';
+  }
+
+  // ---- menu course band ----
+  $('profile').innerHTML = slice(1000, 100); for (const [i, [name, d]] of PLACES.entries()) { const s = el('span', '', name); s.style.left = d / T.len * 100 + '%'; s.append(el('small', '', i ? `${km(d)} km` : 'Start')); $('profile').append(s); } const peak = el('em', '', `${Math.round(top)} m`); peak.style.left = H.indexOf(top) / 220 * 100 + '%'; $('profile').append(peak);
+  const menu = () => { set('m-len', `${(T.len / 1000).toFixed(2)} km`); set('m-climb', `${Math.round(H.reduce((a, y, i) => a + Math.max(0, y - (H[i - 1] ?? y)), 0))} m`); set('m-best', timing.record ? fmt(timing.record.lap) : 'Not set'); };
+
+  return {
+    say, lights, results, menu, gauge, tone(t) { rows[0].m.style.setProperty('--tone', t); dots[0].style.setProperty('--tone', t); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; shown = 6; held = 0; keep = null; $('say').hidden = true; for (const w of rows) { w.at = -1; w.until = 0; w.t.className = 'note'; } },
+    update(order, clock, state) {                                                                              // called 15 times a second; only the car panel needs every call
+      if (!w) size(); tower(order, clock, state === 'race', beat % 7 === 0); if (beat % 2) lapCard(clock); else map(); speed(); beat++;
+    }
+  };
+}
