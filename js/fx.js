@@ -8,7 +8,7 @@ const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, intern
 // Panels of frosted glass behind the interface: each bends and blurs the finished picture, so no CSS blur has to run over the canvas.
 // Any element with data-glass gets one; its value is the corner radius in em, or "dial" and "force" for the two round instruments.
 export class Glass {
-  constructor(max = 10) {
+  constructor(max = 14) {
     const g = this.g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); this.a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); this.b = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('box', this.a); g.setAttribute('kind', this.b); g.instanceCount = 0;
     this.u = { t: { value: null }, R: { value: new Vector2(1, 1) }, px: { value: new Vector2 }, dial: { value: new THREE.Vector4 }, g: { value: new Vector2 }, on: { value: 0 } };
     const m = new THREE.Mesh(g, new ShaderMaterial({ uniforms: this.u, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
@@ -106,7 +106,7 @@ export class Post {
       float coc(float D){ return clamp((1./lens-1./D)*18.,0.,1.); }                                                 // how far out of focus: only what lies behind the subject
       float ld(float d){ return 2.*.25*9000./(9000.+.25-(d*2.-1.)*(9000.-.25)); }
       vec3 film(vec3 c){ c=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777)*c; c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*c,0.,1.); }
-      void main(){ float d=texture2D(z,v).r; vec4 w=inv*vec4(v*2.-1.,d*2.-1.,1.); vec3 p=w.xyz/w.w; vec4 o=prev*vec4(was(p,d),1.); vec2 vel=o.w>0.?(v-(o.xy/o.w*.5+.5))*shut:vec2(0.); float m=length(vel*vec2(res.x/res.y,1.)); vel*=min(1.,.038/max(m,1e-5));
+      void main(){ float d=texture2D(z,v).r; vec4 w=inv*vec4(v*2.-1.,d*2.-1.,1.); vec3 p=w.xyz/w.w; vec2 vel=vec2(0.); if(shut>0.){ vec4 o=prev*vec4(was(p,d),1.); if(o.w>0.) vel=(v-(o.xy/o.w*.5+.5))*shut; } float m=length(vel*vec2(res.x/res.y,1.)); vel*=min(1.,.038/max(m,1e-5));
         float n=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))), D=ld(d); vec3 c=texture2D(t,v).rgb; float W=1.,j=mix(.5,n,smoothstep(20.,40.,m*res.y));                                                  // the random offset hides the steps of a long blur; on a short one it would only fray the edges
         if(m*res.y>1.2) for(int i=0;i<8;i++){ vec2 u=v+vel*((float(i)+j)/8.-.5); float h=ld(texture2D(z,u).r),k=max(step(D*.82-.4,h),step(45.,h)); c+=texture2D(t,u).rgb*k; W+=k; } c/=W;
         float B=lens>0.?coc(D):0.; if(B>.03) { W=1./(1.+dot(c,vec3(.3))); c*=W; for(int i=0;i<22;i++){ float r=sqrt((float(i)+n)/22.)*B,a=float(i)*2.39996+n*2.4; vec2 u=v+vec2(cos(a)*res.y/res.x,sin(a))*r*.0125; float k=smoothstep(r-.12,r,coc(ld(min(texture2D(z,u+1.2/res).r,texture2D(z,u-1.2/res).r)))); vec3 s=texture2D(t,u).rgb; k/=1.+dot(s,vec3(.3)); c+=s*k; W+=k; } c/=W; }

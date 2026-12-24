@@ -9,6 +9,7 @@ import { Sound } from './audio.js';
 import { Governor } from './governor.js';
 import { Timing } from './timing.js';
 import { buildHud, PLACES } from './hud.js';
+import { touch, small, filled, fill, gate, covered, watch, pads, tilting } from './touch.js';
 import { Room, SEATS, tidy, roomIn, deal, pack, follow, settle } from './net.js';
 
 const $ = i => document.getElementById(i), V3 = THREE.Vector3, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -63,24 +64,28 @@ function finish() {
 // ---- input ----
 const keys = new Set, MAP = { ArrowUp: 'KeyW', ArrowDown: 'KeyS', ArrowLeft: 'KeyA', ArrowRight: 'KeyD', ShiftRight: 'ShiftLeft' }; let steer = 0;
 addEventListener('keydown', e => {
+  if (e.code === 'KeyF' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.target.type !== 'text' && state !== 'load') return fill();
   if (state === 'menu') return steerMenu(e); if (net && sound.ac?.state === 'suspended' && state !== 'menu') sound.ac.resume();    // a race the host started may begin before this page was allowed to make a sound
-  const k = MAP[e.code] || e.code, racing = state === 'race' || state === 'count'; if (racing && ['Space', 'KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(k)) e.preventDefault(); if (e.repeat) return; keys.add(k);
+  const k = MAP[e.code] || e.code, racing = state === 'race' || state === 'count'; if (racing && ['Space', 'KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(k)) e.preventDefault(); if (e.repeat) return; keys.add(k); if (touch.on && /^(Key[WASD]|Space|ShiftLeft)$/.test(k)) byTouch(false);
   if (k === 'KeyC' && racing) view = (view + 1) % 3; if (k === 'KeyT' && racing) board.toggle(); if (k === 'KeyM') { sound.mute(!sound.muted); say(sound.muted ? 'Sound off' : 'Sound on'); } if (k === 'KeyR' && state === 'race' && !veiled()) respawn(me);
   if ((k === 'KeyP' || k === 'Escape')) state === 'race' && !veiled() ? pause() : (state === 'pause' || veiled()) && resume();
 });
-addEventListener('keyup', e => keys.delete(MAP[e.code] || e.code)); addEventListener('blur', () => { keys.clear(); if (state === 'race' && !auto && !net) pause(); });
+addEventListener('keyup', e => keys.delete(MAP[e.code] || e.code)); const away = () => { keys.clear(); if (state === 'race' && !auto && !net) pause(); }; addEventListener('blur', away); document.addEventListener('visibilitychange', () => document.hidden && away());
+const byTouch = on => { if (touch.on === on) return; touch.on = on; gate(); dispatchEvent(new Event('resize')); if (models.length) roster(); };
+addEventListener('pointerdown', e => { byTouch(e.pointerType === 'touch'); if (net && state !== 'menu' && sound.ac?.state === 'suspended' && !small()) sound.ac.resume(); }, true); addEventListener('pointerup', () => { if (net && state !== 'menu' && sound.ac?.state === 'suspended') sound.ac.resume(); }, true);
 const veiled = () => !!net && state === 'race' && !$('pause').hidden;                                          // with friends the race goes on behind the pause menu
 const pause = () => { if (!net) { state = 'pause'; sound.ac?.suspend(); } $('halt').textContent = net ? 'The race goes on' : 'Paused'; $('restart').hidden = !!net && !net.host; $('restart').textContent = net ? 'Restart for everyone' : 'Restart race'; $('quit').textContent = !net ? 'Quit to menu' : net.host ? 'End race for everyone' : 'Leave race'; $('where').textContent = `P${order.indexOf(me) + 1} of ${cars.length}, lap ${me.lap + 1} of ${laps}, ${$('togo').textContent}`; show('pause'); $('resume').focus(); }, resume = () => { state = 'race'; show(null); sound.ac?.resume(); document.activeElement?.blur(); };
 const respawn = c => { c.reset(c.s, clamp(c.d, -4, 4), 14); if (c === me) camT = null; };
 function read(dt) {
-  const I = me.in; if (auto) return; if (veiled()) { Object.assign(I, { steer: steer = 0, gas: 0, brake: 0, hand: false, nitro: false }); return; } const want = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+  const I = me.in; if (auto) return; if (veiled()) { Object.assign(I, { steer: steer = 0, gas: 0, brake: 0, hand: false, nitro: false }); return; } const want = touch.on && touch.tilt !== null ? touch.tilt : (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
   I.steer = steer = keySteer(me, want, steer, dt); I.gas = keys.has('KeyW') ? 1 : 0; I.brake = keys.has('KeyS') ? 1 : 0; I.hand = keys.has('Space'); I.nitro = keys.has('ShiftLeft');
+  if (touch.on) { const held = keys.has('Pad'), turning = Math.abs(want) > .25 && me.fwd > 14; I.hand = held && turning && me.drift < .25; I.brake = held && !turning ? 1 : 0; I.gas = 1 - I.brake; }      // one pad: turning it keeps a drift going, straight on it brakes
 }
 
 // ---- simulation tick, fixed 240 Hz ----
 let acc = 0, slow = 0, left = 20;                                                                              // left: seconds until the results give way to the menu
 function tick() {
-  if (state === 'count') { for (const c of cars) { c.in.brake = 0; c.in.steer = 0; c.in.nitro = false; c.in.hand = true; c.rpm = lerp(c.rpm, 1100 + (c === me ? (keys.has('KeyW') ? 6400 : 0) : 3600 + 2600 * Math.sin(wall * 5 + c.d)), .03); } return; }
+  if (state === 'count') { for (const c of cars) { c.in.brake = 0; c.in.steer = 0; c.in.nitro = false; c.in.hand = true; c.rpm = lerp(c.rpm, 1100 + (c === me ? (keys.has('KeyW') || touch.on && keys.has('ShiftLeft') ? 6400 : 0) : 3600 + 2600 * Math.sin(wall * 5 + c.d)), .03); } return; }
   clock += H; const ai = (slow = (slow + 1) % 4) === 0;
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i]; if (c.far) { settle(c, H); if (ai && !c.parked && clock - c.heard > .7) drivers[i].update(H * 4, cars); }                 // nothing heard for a while: keep it on the road until the next report
@@ -117,7 +122,7 @@ function join(id) {
   r.set = { time, laps }; r.begin(id); id ? roster() : open('room');
 }
 function leave() { const r = net; net = null; r?.close(); if (roomIn(location.hash)) history.replaceState(null, '', location.pathname + location.search); note(''); if (state !== 'menu') menu(); }
-function invited() { const id = roomIn(location.hash); if (!id) return false; open('join'); $('code').value = spaced(id); if (myName) join(id); else $('name2').focus(); return true; }    // somebody with a saved name goes straight in
+function invited() { const id = roomIn(location.hash); if (!id) return false; open('join'); $('code').value = spaced(id); if (myName) join(id); else if (!touch.on) $('name2').focus(); return true; }    // somebody with a saved name goes straight in
 const spaced = id => id.slice(0, 3) + ' ' + id.slice(3);
 
 // ---- menu pages ----
@@ -126,7 +131,7 @@ const HOLD = { home: 'home', race: 'race', join: 'race', keys: 'race', garage: '
 function open(p) {
   const from = page; page = p; sure = 0; $('menu').dataset.page = p; for (const [id, on] of [['p-home', 'home'], ['p-setup', 'race room'], ['p-join', 'join'], ['p-garage', 'garage'], ['p-keys', 'keys']]) $(id).hidden = !on.split(' ').includes(p);
   const next = SHOTS[HOLD[p]], cut = next.s !== shot.s; shot = next; if (cut) now = { ...shot }; park(); roster();
-  (p === 'home' ? document.querySelector(from === 'keys' ? '#tokeys' : `.tile[data-to=${from}]`) || document.querySelector('.tile.on') : p === 'join' ? $('code') : p === 'garage' ? $('name') : p === 'keys' ? $('esc') : $('go').disabled ? $('copy') : $('go')).focus({ preventScroll: true });
+  (p === 'home' ? document.querySelector(from === 'keys' ? '#tokeys' : `.tile[data-to=${from}]`) || document.querySelector('.tile.on') : p === 'join' ? $(touch.on ? 'esc' : 'code') : p === 'garage' ? $(touch.on ? 'esc' : 'name') : p === 'keys' ? $('esc') : $('go').disabled ? $('copy') : $('go')).focus({ preventScroll: true });
 }
 function goBack() {
   if (page === 'home') return; if (net?.ready && page !== 'room') return open('room'); if (page === 'room' && net && !sure) { sure = setTimeout(() => { sure = 0; roster(); }, 3500); return roster(); }                       // a room is not closed by one stray key
@@ -140,7 +145,7 @@ function roster() {                                                             
   const guest = net && !net.host, wait = net && !net.ready, host = net?.people.get(0)?.name; for (const id of ['times', 'laps']) $(id).closest('fieldset').disabled = !!guest;
   for (const [id, v] of [['times', time], ['laps', String(laps)]]) for (const r of $(id).querySelectorAll('input')) r.checked = r.value === v; if (!models.length) return;
   $('esc').hidden = page === 'home'; $('hint2').hidden = page !== 'home'; $('escword').textContent = page !== 'room' ? 'Back' : sure ? (guest ? 'Press again to leave the room' : 'Press again to close the room for everyone') : guest ? 'Leave room' : 'Close room';
-  $('heading').textContent = page !== 'room' ? 'Race' : wait ? 'Opening room' : guest ? `${host}’s room` : 'Your room'; $('invite').hidden = page !== 'room'; $('info').hidden = page === 'room'; $('roomcode').textContent = wait || !net ? '··· ···' : spaced(net.id); $('copy').disabled = !!wait;
+  $('heading').textContent = page !== 'room' ? 'Race' : wait ? 'Opening room' : guest ? `${host}’s room` : 'Your room'; $('invite').hidden = page !== 'room'; $('info').hidden = page === 'room'; $('roomcode').textContent = wait || !net ? '··· ···' : spaced(net.id); $('copy').disabled = !!wait; $('copy').textContent = shares() ? 'Share link' : 'Copy link';
   $('go').disabled = !!(guest || wait); $('go').textContent = wait ? 'Connecting' : guest ? (net.busy ? 'Race in progress' : `Waiting for ${host}`) : 'Start race'; $('enter').disabled = !!wait; $('enter').textContent = wait ? 'Connecting' : 'Join';
   $('seats').hidden = page !== 'room'; $('seats').replaceChildren(...(page !== 'room' || wait ? [] : info.map((d, i) => { const s = seats[i], p = humans.has(s), li = document.createElement('li'), b = document.createElement('b'), t = document.createElement('span'); b.textContent = d.name; t.textContent = !p ? 'Computer' : i === 0 ? (myName ? 'You' : '') : s ? 'Friend' : 'Host'; li.className = p ? 'in' : ''; li.append(b, t); return li; })));
 }
@@ -196,6 +201,12 @@ function camera(dt) {
 
 // ---- HUD ----
 const choices = (box, name, list, now, pick) => $(box).append(...list.map(([value, text, color, image]) => { const l = document.createElement('label'), r = Object.assign(document.createElement('input'), { type: 'radio', name, value, checked: value === now }), s = document.createElement('span'); if (color) { s.style.setProperty('--c', color); l.title = r.ariaLabel = text; } else s.textContent = text; l.append(r, s); if (image) l.append(Object.assign(new Image(), { src: image, alt: '' })); r.onchange = () => { pick(value); try { localStorage[name] = value; } catch { } }; return l; }));
+const shares = () => touch.on && !!navigator.share;
+let way = 'taps'; try { if (localStorage.way === 'tilt') way = 'tilt'; } catch { }
+async function steerBy(to) {
+  way = to; const works = await tilting(to === 'tilt') || !touch.on; if (!works) { way = 'taps'; note('This browser gives no access to a motion sensor, so the arrows stay.'); } try { localStorage.way = way; } catch { }
+  for (const r of $('ways').querySelectorAll('input')) r.checked = r.value === way; $('tapway').textContent = way === 'tilt' ? 'Arrows to steer' : 'Tilt to steer';
+}
 const settings = () => { if (net?.host) { net.set = { time, laps }; net.share(); } };
 function setup() {
   const names = document.querySelectorAll('.name.text'); board = buildHud(T, timing, cars, info);
@@ -203,9 +214,13 @@ function setup() {
   for (const n of names) { n.value = myName; n.oninput = () => { myName = tidy(n.value); for (const o of names) if (o !== n) o.value = myName; mine(); try { localStorage.name = myName; } catch { } }; n.onchange = () => { n.value = myName; }; }
   choices('paintlist', 'paint', PAINTS.map(p => [p[1], p[0], p[1]]), PAINTS[paint][1], c => { paint = PAINTS.findIndex(p => p[1] === c); models[0]?.paint(c); mine(); });
   choices('times', 'time', Object.entries(TIMES).map(([k, v]) => [k, v, null, `assets/time_${k}.webp`]), time, k => { if (world) pickTime(k); else time = k; settings(); }); choices('laps', 'laps', [['1', '1'], ['2', '2'], ['3', '3']], String(laps), n => { laps = +n; settings(); });
-  const link = () => `${location.origin}${location.pathname}#room=${net.id}`; $('copy').onclick = async () => { try { await navigator.clipboard.writeText(link()); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy link', 2500); } catch { prompt('Send this link to your friends', link()); } };
+  choices('ways', 'way', [['taps', 'Arrows'], ['tilt', 'Tilt']], way, steerBy); pads(keys); $('padpause').onclick = pause; for (const b of document.querySelectorAll('.full')) b.onclick = () => fill();
+  $('tapcam').onclick = () => { view = (view + 1) % 3; resume(); }; $('tapback').onclick = () => { respawn(me); resume(); }; $('tapmute').onclick = () => { sound.mute(!sound.muted); $('tapmute').textContent = sound.muted ? 'Sound on' : 'Sound off'; }; $('tapway').onclick = () => steerBy(way === 'tilt' ? 'taps' : 'tilt');
+  watch(own => { for (const b of document.querySelectorAll('.full span')) b.textContent = filled() ? 'Exit fullscreen' : 'Fullscreen'; if (!filled() && !own && state === 'race' && !net && !auto) pause(); });                   // Esc leaves the full screen and lands in the pause menu
+  if (way === 'tilt') window.DeviceOrientationEvent?.requestPermission ? addEventListener('click', () => steerBy('tilt'), { once: true }) : steerBy('tilt');
+  const link = () => `${location.origin}${location.pathname}#room=${net.id}`; $('copy').onclick = async () => { if (shares()) return navigator.share({ title: 'Apex Coast', url: link() }).catch(() => { }); try { await navigator.clipboard.writeText(link()); $('copy').textContent = 'Copied'; setTimeout(roster, 2500); } catch { prompt('Send this link to your friends', link()); } };
   for (const b of document.querySelectorAll('[data-to]')) b.onclick = () => b.dataset.to === 'room' ? join() : open(b.dataset.to); $('esc').onclick = goBack;
-  for (const t of document.querySelectorAll('.tile')) { t.onmouseenter = () => t.focus({ preventScroll: true }); t.onfocus = () => { for (const o of document.querySelectorAll('.tile')) o.classList.toggle('on', o === t); }; }
+  for (const t of document.querySelectorAll('.tile')) { t.onpointerenter = e => { if (e.pointerType === 'mouse') t.focus({ preventScroll: true }); }; t.onfocus = () => { for (const o of document.querySelectorAll('.tile')) o.classList.toggle('on', o === t); }; }
   $('p-join').onsubmit = e => { e.preventDefault(); if (net) return; const id = roomIn($('code').value); if (id) join(id); else { note('A room code has six letters and numbers, like ABC 234.'); $('code').focus(); } };
   addEventListener('hashchange', () => { if (!roomIn(location.hash) || !world) return; if (net) { const r = net; net = null; r.close(); if (state !== 'menu') menu(); } invited(); });
 }
@@ -214,16 +229,16 @@ function hud() {
 }
 
 // ---- frame loop with a resolution governor for laptops ----
-let last = 0, hudIn = 0, still = 0, cap = Math.min(devicePixelRatio, 1.5); const gov = new Governor();
+let last = 0, hudIn = 0, still = 0, cap = Math.min(devicePixelRatio, small() ? 2 : 1.5); const gov = small() ? new Governor(.75, .55) : new Governor();
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(1); renderer.setSize(Math.round(w * cap), Math.round(h * cap), false); rescale(); cam.aspect = w / h; cam.updateProjectionMatrix(); }
 function rescale() { const k = cap * gov.scale, h = Math.round(innerHeight * k); post?.size(Math.round(innerWidth * k), h); if (smoke) smoke.m.uniforms.h.value = h * .9; }
-addEventListener('resize', () => { resize(); still = 0; });
+addEventListener('resize', () => { resize(); still = 0; if (post?.glass) post.glass.stale = true; });
 function frame(now) {
   requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); if (state === 'load') return; still = state === 'pause' ? still + dt : 0; if (still > .5) return; step(dt); draw(dt);                     // paused: the picture stands, so stop drawing it
   if (gov.tick(raw)) rescale();
 }
 function step(dt) {
-  if (state === 'pause') return; wall += dt; read(dt); if (state === 'done' && over() && (left -= dt) <= 0) menu();
+  if (state === 'pause' || state !== 'menu' && !net && covered()) return; wall += dt; read(dt); if (state === 'done' && over() && (left -= dt) <= 0) menu();
   if (state === 'count') {                                                                                      // five red lights, a pause of random length, then out
     count = net ? at - net.time(last / 1000) : count - dt; const n = clamp(Math.floor((hold - count) / .65), 0, 5); board.lights(n); if (n > lamp) sound.beep(520, .18); lamp = n; if (count <= 0) { state = 'race'; lamp = 0; board.lights(0); sound.beep(1040, .6); for (const c of cars) c.in.hand = false; }
   }
@@ -239,7 +254,7 @@ function headlight() {                                                          
 }
 const REAR = [[-.74, .74, .29, -1.86, .03], [-.62, -.36, .52, -1.6, .03], [.36, .62, .52, -1.6, .03]], endA = new V3(), endB = new V3(), back = new V3();                                       // light bar and the two lamps above it: from x, to x, height, along, half thickness
 function rearLights() { rivals.forEach((c, i) => { const m = models[i + 1], l = m.brake.emissiveIntensity * 1.6; back.set(0, 0, -1).applyQuaternion(c.q); REAR.forEach(([x0, x1, y, z, r], j) => tails.set(i * 3 + j, endA.set(x0, y, z).applyQuaternion(c.q).add(c.p), endB.set(x1, y, z).applyQuaternion(c.q).add(c.p), r, [l, l * .035, l * .015], 0, back, 0, 22)); }); }
-function draw(dt) { camera(dt); headlight(); post.fin.uniforms.lens.value = state === 'menu' ? cam.position.distanceTo(star().p) + (page === 'room' ? 9 : 2.2) : 0; if (state === 'menu') labels(); if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); scene.updateMatrixWorld(); rearLights(); post.render(scene, cam, models.map(m => m.root), dt, !calm && state !== 'menu'); }
+function draw(dt) { camera(dt); headlight(); post.fin.uniforms.lens.value = state === 'menu' ? cam.position.distanceTo(star().p) + (page === 'room' ? 9 : 2.2) : 0; if (state === 'menu') labels(); if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); scene.updateMatrixWorld(); rearLights(); post.render(scene, cam, models.map(m => m.root), dt, cine && state !== 'menu'); }      // motion blur only for the menu's still pictures: in a race it smears the scenery
 
 async function pickTime(name) { time = name; await world.setTime(name); if (time !== name) return; for (const m of models) m.root.visible = false; world.bake(); for (const m of models) m.root.visible = true; post.gain(world.light.gain); for (const m of models) m.night(U.uHI.value); try { localStorage.time = name; } catch { } }
 async function boot() {

@@ -57,7 +57,7 @@ export function buildHud(T, timing, cars, info) {                               
 
   // ---- speed: the glass shader draws the arcs from gauge(), only the figures are text ----
   let v0 = 0, gx = 0, gy = 0, then = 0, rpm = 0, gas = 0, brake = 0;
-  const speed = () => { set('kmh', Math.round(Math.max(0, me.kmh))); set('gear', me.fwd < -.5 ? 'R' : me.gear + 1); set('nosn', `Nitro ${Math.round(me.nitro)}`); set('gnum', Math.hypot(gx, gy).toFixed(1) + ' g'); };
+  const speed = () => { set('kmh', Math.round(Math.max(0, me.kmh))); set('gear', me.fwd < -.5 ? 'R' : me.gear + 1); set('nosn', `Nitro ${Math.round(me.nitro)}`); css('padnitro', '--n', Math.round(me.nitro)); set('gnum', Math.hypot(gx, gy).toFixed(1) + ' g'); };
   function gauge(u, dt, clock) {
     const k = 1 - Math.exp(-dt * 22), I = me.in; rpm += (clamp(me.rpm / 9000, 0, 1) - rpm) * k; gas += (I.gas - gas) * k; brake += ((I.hand ? 1 : I.brake) - brake) * k; u.dial.value.set(rpm, gas, brake, clamp(me.nitro / 100, 0, 1)); u.on.value = me.boost;
     const t = clock - then; if (t > .012) { if (t < .5) { const q = 1 - Math.exp(-t * 7); gy += (clamp((me.fwd - v0) / t / 9.81, -2, 2) - gy) * q; gx += (clamp(me.fwd * me.w.y / 9.81, -2, 2) - gx) * q; } v0 = me.fwd; then = clock; } else if (t < 0) then = clock; u.g.value.set(-gx, gy);                                                                // the dot moves the way the driver is pushed

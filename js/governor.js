@@ -1,6 +1,6 @@
 // Picks the internal render scale from frame times. The canvas itself never changes size, so a change cannot flash.
 export class Governor {
-  constructor(scale = .82, min = .6) { Object.assign(this, { scale, min, avg: 16, wait: 0, before: 0, patience: 4, probing: false }); }
+  constructor(scale = .9, min = .75) { Object.assign(this, { scale, min, avg: 16, wait: 0, before: 0, patience: 4, probing: false }); }
   // dt: seconds since the last frame. Returns true when the scale changed.
   tick(dt) {
     if (dt > .5) return false;                                          // tab was hidden

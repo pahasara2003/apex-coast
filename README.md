@@ -8,7 +8,7 @@ The menu has four doors: **Race** against the computer, **Create room**, **Join 
 
 ## Play
 
-**[Play it in the browser](https://pahasara2003.github.io/apex-coast/)**: a keyboard and a graphics chip from the last few years are enough.
+**[Play it in the browser](https://pahasara2003.github.io/apex-coast/)**: on a computer with a keyboard, or on a phone or tablet.
 
 To run your own copy:
 
@@ -24,6 +24,19 @@ Then open <http://localhost:4321>. It needs a server because browsers block modu
 | Shift | nitro |
 | C, R, M, P | camera, back on the road, mute, pause |
 | T | timing tower: gap to the car ahead, or to the leader |
+| F | full screen |
+
+### On a phone or tablet
+
+A phone plays in full screen, held sideways; the game asks for it before the menu. The car accelerates by itself.
+
+| Touch | Action |
+| --- | --- |
+| Arrows, bottom left | steer; the thumb can slide from one to the other |
+| Drift / Brake | drifts while you turn, brakes when you go straight, reverses once you stand |
+| Nitro | nitro; the blue ring shows how much is left |
+
+Under **Controls** or in the pause menu you can switch from arrows to tilting the phone; Drift / Brake then moves under the left thumb. iPhones do not let web pages fill the screen. There, use Share, then Add to Home Screen, and start the game from its icon, or play in the browser window.
 
 Drifting, jumps, slipstreaming, close passes and taking rivals out all refill the nitro.
 
@@ -62,6 +75,7 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
 | `js/governor.js` | picks the internal resolution from frame times; the canvas size never changes |
 | `js/timing.js` | gaps, sectors, laps, best-lap comparison |
 | `js/net.js` | rooms for racing with friends: seats, names, shared clock, car reports 25 times a second, smoothing |
+| `js/touch.js` | pads, tilting and full screen for phones and tablets |
 | `js/hud.js` | running order, lap card, map, instruments, results |
 | `js/main.js` | race rules, input, camera, menus |
 | `tools/` | Blender and Python scripts that produce `assets/` from the downloaded scans; `logo.py` draws the logo, `tiles.mjs` photographs the menu's pictures in the running game |
@@ -71,6 +85,8 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
     node test/physics.mjs                    # car behaviour, no browser
     node test/timing.mjs                     # gaps, sectors and laps, no browser
     node test/governor.mjs                   # resolution controller, no browser
+    node test/tilt.mjs                       # tilting for every way a phone can be held, no browser
+    CHROME=<chromium> node test/touch.mjs    # a phone with several fingers at once (server running)
     node test/net.mjs                        # names, seats, car reports and room rules, no browser
     CHROME=<chromium> node test/friends.mjs  # two players in one room, needs internet (server running)
     CHROME=<chromium> node test/race.mjs     # menus, keys, pause, full race (server running)
