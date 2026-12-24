@@ -49,3 +49,9 @@ ok('keys up: the car follows the road', () => { const c = new Car(T); c.reset(T.
 ok('clipping a ramp with one side does not end on the roof', () => {
   let worst = 1; for (const r of T.ramps) for (const v of [40, 60, 78]) for (const e of [-1, 1]) { const c = new Car(T); c.reset(r.s - 8, r.d + e * r.hw, v); run(c, 3, () => { c.in.gas = .5; }); worst = Math.min(worst, c.up); assert(c.up > .8, `ramp ${r.s | 0} at ${v} m/s ends at ${c.up.toFixed(2)}`); } return `worst upright ${worst.toFixed(2)}`;
 });
+ok('the bodywork stays on the road side of every barrier', () => {
+  const body = [[1.13, -1.7], [1.13, 0], [1.13, 2.05], [.84, -1.9], [.65, 2.47]], P = new (new Car(T).p.constructor)(), g = {}; let worst = 0;
+  for (const s of [700, 1200, 2720, 4200, 6100, 8300]) for (const e of [-1, 1]) for (const [turn, v] of [[.12, 60], [.5, 45], [.9, 35], [1.5, 22]]) { const c = new Car(T); c.reset(s, e * (T.halfAt(s) - 1), v); const q = c.q.clone().setFromAxisAngle(P.clone().set(0, 1, 0), -e * turn); c.q.premultiply(q); c.v.applyQuaternion(q); c.in.gas = 1;
+    run(c, 1.2, t => { if (t) for (const [x, z] of body) for (const k of [-1, 1]) { P.set(x * k, 0, z).applyQuaternion(c.q).add(c.p); T.ground(P.x, P.z, c.idx, g); worst = Math.max(worst, Math.abs(g.d) - g.w - EDGE); } }); }
+  assert(worst < .04, `${(worst * 100).toFixed(1)} cm into the wall`); return `deepest ${(worst * 100).toFixed(1)} cm`;
+});

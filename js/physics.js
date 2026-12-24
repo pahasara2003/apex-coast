@@ -8,7 +8,8 @@ const WH = [[.98, 1.485], [-.98, 1.485], [.98, -1.314], [-.98, -1.314]];        
 const GEARS = [3.15, 2.25, 1.72, 1.38, 1.13, .94, .8], FINAL = 4.25, IDLE = 1100, REDLINE = 8600;
 const torque = r => 760 * Math.max(0, 1 - ((r - 6000) / 6400) ** 2);                      // Nm, flat-ish V8 curve
 const curve = s => Math.sin(1.42 * Math.atan(1.99 * s));                                  // grip vs normalised slip: peaks at 1, falls to ~79 % when sliding
-const HALF = [.98, 2.15];
+const HALF = [1.12, 2.2], MID = .28;                                                       // the bodywork as a box for car against car: half width, half length, and how far its middle sits ahead of the centre of mass
+const SIDE = [[1.13, -1.72], [1.13, .1], [1.13, 2.08], [.84, -1.93], [.66, 2.49]];         // its outline seen from above, for the barriers: half width, distance along
 
 const f = new V, r = new V, u = new V, n = new V, P = new V, F = new V, TQ = new V, vp = new V, wf = new V, wr = new V, a = new V, b = new V, q = new Quaternion;
 const g = {};
@@ -21,6 +22,7 @@ export class Car {
     this.reset(0, 0);
   }
   reset(s, d, speed = 0) {
+    this.parked = false;
     const T = this.T, i = Math.floor(((s / T.ds) % T.n + T.n) % T.n);
     T.point(s, d, this.p); this.idx = i; this.q.setFromAxisAngle(a.set(0, 1, 0), Math.atan2(T.tx[i], T.tz[i])); this.p.y += CG;
     this.v.set(T.tx[i], 0, T.tz[i]).multiplyScalar(speed); this.w.set(0, 0, 0);
@@ -132,15 +134,16 @@ export class Car {
   contain() {
     const T = this.T;
     for (let i = 0; i < 8; i++) {
-      const x = i & 1 ? HALF[0] : -HALF[0], z = i & 2 ? HALF[1] : -HALF[1], y = i & 4 ? .62 : -.27;
-      P.set(x, y, z).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g);
-      const out = Math.abs(g.d) - g.w - EDGE, side = Math.sign(g.d), below = g.h - P.y;
-      if (out > 0) { n.set(-side * T.rx[g.i], 0, -side * T.rz[g.i]); this.hit(n, out, .22, .16, 'wall'); }
+      P.set(i & 1 ? .98 : -.98, i & 4 ? .62 : -.27, i & 2 ? 2.15 : -2.15).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const below = g.h - P.y;
       if (below > 0) { n.set(g.nx, g.ny, g.nz); this.hit(n, below, 0, .12, 'floor'); }
+    }
+    if (Math.abs(this.d) > T.halfAt(this.s) + EDGE - 3.2) for (const [x, z] of SIDE) for (const e of [-1, 1]) {
+      P.set(x * e, 0, z).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const out = Math.abs(g.d) - g.w - EDGE, side = Math.sign(g.d);
+      if (out > 0) { n.set(-side * T.rx[g.i], 0, -side * T.rz[g.i]); this.hit(n, out, .22, .16, 'wall'); }
     }
   }
   hit(nn, depth, rest, fric, kind) {                          // impulse at P along nn, with Coulomb friction
-    this.p.addScaledVector(nn, depth * .7); vp.subVectors(P, this.p).cross(this.w).negate().add(this.v); const vn = vp.dot(nn); if (vn >= 0) return;
+    this.p.addScaledVector(nn, kind === 'wall' ? depth : depth * .7); vp.subVectors(P, this.p).cross(this.w).negate().add(this.v); const vn = vp.dot(nn); if (vn >= 0) return;
     if (kind === 'wall') P.y = this.p.y; const im = this.invMass(P, nn), j = -vn * (1 + rest) / im; b.copy(vp).addScaledVector(nn, -vn); const vt = b.length();
     F.copy(nn).multiplyScalar(j); if (vt > .1) F.addScaledVector(b, -Math.min(j * fric, vt * .5 / im) / vt);
     this.impulse(F, P);
@@ -151,24 +154,24 @@ export class Car {
 // Car against car: oriented boxes seen from above, separated along the axis of least overlap
 const ax = [new V, new V, new V, new V], D2 = new V;
 export function collide(A, B) {
-  D2.subVectors(B.p, A.p); if (Math.abs(D2.y) > 1.15 || D2.x * D2.x + D2.z * D2.z > 24) return 0;
-  ax[0].set(-1, 0, 0).applyQuaternion(A.q); ax[1].set(0, 0, 1).applyQuaternion(A.q); ax[2].set(-1, 0, 0).applyQuaternion(B.q); ax[3].set(0, 0, 1).applyQuaternion(B.q);
+  D2.subVectors(B.p, A.p); if (Math.abs(D2.y) > 1.15 || D2.x * D2.x + D2.z * D2.z > 31) return 0;
+  ax[0].set(-1, 0, 0).applyQuaternion(A.q); ax[1].set(0, 0, 1).applyQuaternion(A.q); ax[2].set(-1, 0, 0).applyQuaternion(B.q); ax[3].set(0, 0, 1).applyQuaternion(B.q); D2.addScaledVector(ax[3], MID).addScaledVector(ax[1], -MID);
   let min = 9, nn = null;
   for (const c of ax) {
     c.y = 0; c.normalize(); let ext = 0; for (let k = 0; k < 4; k++) ext += Math.abs(c.x * ax[k].x + c.z * ax[k].z) * HALF[k % 2];
     const s = D2.x * c.x + D2.z * c.z, o = ext - Math.abs(s); if (o <= 0) return 0; if (o < min) { min = o; nn = n.copy(c).multiplyScalar(s < 0 ? -1 : 1).clone(); }
   }
-  A.p.addScaledVector(nn, -min / 2); B.p.addScaledVector(nn, min / 2);
+  const give = A.parked ? 0 : .5; A.p.addScaledVector(nn, -min * give); B.p.addScaledVector(nn, min * (1 - give));       // a parked car stands like a wall
   let k = 0; P.set(0, 0, 0);                                  // contact point: average of the corners that are inside the other car
   for (const [C, O] of [[A, B], [B, A]]) for (let i = 0; i < 4; i++) {
-    a.set(i & 1 ? HALF[0] : -HALF[0], 0, i & 2 ? HALF[1] : -HALF[1]).applyQuaternion(C.q).add(C.p); b.subVectors(a, O.p).applyQuaternion(q.copy(O.q).invert());
-    if (Math.abs(b.x) < HALF[0] + .15 && Math.abs(b.z) < HALF[1] + .15) { P.add(a); k++; }
+    a.set(i & 1 ? HALF[0] : -HALF[0], 0, MID + (i & 2 ? HALF[1] : -HALF[1])).applyQuaternion(C.q).add(C.p); b.subVectors(a, O.p).applyQuaternion(q.copy(O.q).invert());
+    if (Math.abs(b.x) < HALF[0] + .15 && Math.abs(b.z - MID) < HALF[1] + .15) { P.add(a); k++; }
   }
   if (k) P.divideScalar(k); else P.addVectors(A.p, B.p).multiplyScalar(.5);
   const at = P.clone(), va = new V().subVectors(at, A.p).cross(A.w).negate().add(A.v), vb = new V().subVectors(at, B.p).cross(B.w).negate().add(B.v), rel = vb.sub(va), vn = rel.dot(nn);
   if (vn >= 0) return 0;
-  at.y = A.p.y; const im = A.invMass(at, nn), im2 = im + B.invMass(at, nn), j = -vn * 1.2 / im2, J = nn.clone().multiplyScalar(j), t = rel.addScaledVector(nn, -vn); t.y = 0; const vt = t.length(); if (vt > .1) J.addScaledVector(t, -Math.min(j * .22, vt * .5 / im2) / vt);
-  at.y = B.p.y; B.impulse(J, at); at.y = A.p.y; A.impulse(J.negate(), at);
+  at.y = A.p.y; const im = A.parked ? 0 : A.invMass(at, nn), im2 = im + B.invMass(at, nn), j = -vn * 1.2 / im2, J = nn.clone().multiplyScalar(j), t = rel.addScaledVector(nn, -vn); t.y = 0; const vt = t.length(); if (vt > .1) J.addScaledVector(t, -Math.min(j * .22, vt * .5 / im2) / vt);
+  at.y = B.p.y; B.impulse(J, at); at.y = A.p.y; if (!A.parked) A.impulse(J.negate(), at);
   A.hits.push({ x: P.x, y: P.y + .1, z: P.z, nx: 0, ny: 1, nz: 0, power: -vn, slide: vt, kind: 'car' }); return -vn;
 }
 
@@ -191,7 +194,7 @@ export class Driver {
     const { c } = this, T = c.T, look = 7 + c.fwd * .48; let want = this.bias, v = T.speed(c.s + c.fwd * .12) * this.skill * pace;
     for (const o of cars) {                                   // pull out to pass, or lift if there is no room
       if (o === c) continue; const gap = ((o.s - c.s) + T.len * 1.5) % T.len - T.len / 2, side = o.d - c.d;
-      if (gap > 0 && gap < 9 + Math.max(0, c.fwd - o.fwd) * 2.2 && Math.abs(side) < 2.5) { want += (side > 0 ? -1 : 1) * (o.d * -Math.sign(side || 1) > 3.4 ? -1 : 1) * 3; if (gap < 6.5 && Math.abs(side) < 1.8) v = Math.min(v, o.fwd - .5); }
+      if (gap > 0 && gap < 9 + Math.max(0, c.fwd - o.fwd) * 2.2 && Math.abs(side) < 2.5) { want += (side > 0 ? -1 : 1) * (o.d * -Math.sign(side || 1) > 3.4 ? -1 : 1) * 3; if (gap < 6.5 && Math.abs(side) < 1.8) v = Math.min(v, o.parked ? 4 : o.fwd - .5); }
       else if (Math.abs(gap) < 5.2 && Math.abs(side) < 2.7) want -= Math.sign(side || 1) * 1.6;
     }
     this.off += (clamp(want, -6, 6) - this.off) * dt * 1.6;

@@ -40,11 +40,11 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
 | --- | --- |
 | `js/track.js` | road spline, banking, ramps, hillsides, racing line |
 | `js/physics.js` | 240 Hz car model, collisions, AI drivers, keyboard steering |
-| `js/light.js` | sky, sun and mist for each time of day, lamps, headlight beam; every material goes through `tune()` |
+| `js/light.js` | sky, sun and mist for each time of day, lamps, headlight beam, the shadows on the far road (worked out once per time of day); every material goes through `tune()` |
 | `js/land.js`, `js/nature.js` | terrain in three levels of detail, far mountains, sea; forest and rocks |
 | `js/road.js`, `js/town.js`, `js/build.js` | road, bridge, galleries, barriers, signs; houses, shops, farms, lighthouse; the mesh builder both use |
 | `js/world.js` | loads the assets and puts the world together |
-| `js/car.js`, `js/fx.js`, `js/audio.js` | car materials; post effects, lighthouse beam, glass panels and particles; synthesised sound |
+| `js/car.js`, `js/fx.js`, `js/audio.js` | car materials; post effects, blending of frames that keeps far detail steady, lighthouse beam, lobby background blur, glass panels, lamp and rear light bars, and particles; synthesised sound |
 | `js/governor.js` | picks the internal resolution from frame times; the canvas size never changes |
 | `js/timing.js` | gaps, sectors, laps, best-lap comparison |
 | `js/hud.js` | running order, lap card, map, instruments, results |

@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.min.js';
 import { GLTFLoader } from '../vendor/jsm/loaders/GLTFLoader.js';
 import { tune } from './light.js';
 import { mergeGeometries } from '../vendor/jsm/utils/BufferGeometryUtils.js';
+const FAR = { edit: s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=smoothstep(22.,7.,distance(vW,cameraPosition));'); } };              // farther rear lights are drawn by Bars in fx.js
 const CG = .44, R = .384, WH = [[.98, 1.555], [-.98, 1.555], [.98, -1.244], [-.98, -1.244]];
 
 export async function loadCars() {
@@ -35,7 +36,7 @@ export async function loadCars() {
 
   return function make({ color, lod = false, wing = true }) {
     const paint = phy({ color, metalness: .55, roughness: .36, clearcoat: 1, clearcoatRoughness: .025, envMapIntensity: 1.15, aoMap: ao }), plain = phy({ color, metalness: .55, roughness: .36, clearcoat: 1, clearcoatRoughness: .025, envMapIntensity: 1.15 });
-    const brake = std({ color: 0x250203, emissive: 0xff1408, emissiveIntensity: 1.6 }), flame = [];
+    const brake = lod ? tune(new THREE.MeshStandardMaterial({ color: 0x250203, emissive: 0xff1408, emissiveIntensity: 1.6 }), FAR) : std({ color: 0x250203, emissive: 0xff1408, emissiveIntensity: 1.6 }), flame = [];
     const dress = (n, solid) => { const o = node(n).clone(true); o.traverse(m => { if (!m.isMesh) return; const k = m.material.name.slice(2); m.material = k === 'Paint' ? (solid ? plain : paint) : k === 'Brakelight' ? brake : k === 'Glass' && lod ? M.GlassLo : M[k] || M.Black; if (solid && k === 'Black') m.material = M.Tyre; m.castShadow = k !== 'Glass' && !/wheel|caliper|rear/.test(n); m.receiveShadow = !lod; if (k === 'Glass') m.renderOrder = 2; }); if (lod) { const gone = []; o.traverse(m => { if (m.isMesh && !(m.material === paint || m.material === plain || m.material === brake || m.material === M.GlassLo || m.material === M.Headlight)) gone.push(m); }); for (const m of gone) m.isMesh && m !== o ? m.removeFromParent() : m.visible = false; } return o; };
     const part = g => Object.assign(new THREE.Mesh(g, partM), { castShadow: g !== folded.wheel });
     const root = new THREE.Group(), body = new THREE.Group(); body.position.set(0, -CG, .07); body.add(dress(lod ? 'body_lo' : 'body_hi'), dress('rear', true)); if (wing) body.add(dress('wing', true)); if (lod) { body.add(part(folded.body)); if (wing) body.add(part(folded.wing)); } root.add(body);
@@ -46,7 +47,7 @@ export async function loadCars() {
     root.traverse(m => { if (m.isMesh && !m.material.transparent) m.renderOrder = -1; });                       // drawn first, so no work goes into the road hidden behind the car
     const blob = new THREE.Mesh(shadowG, shadowM.clone()); blob.renderOrder = 1; const up = new THREE.Vector3(), q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0), g = {};
     const pool = new THREE.Mesh(poolG, poolM), tail = new THREE.Mesh(poolG, tailM); for (const m of [pool, tail]) { m.renderOrder = 2; m.visible = false; root.add(m); } pool.position.set(0, .03 - CG, 13); pool.scale.set(7, 1, 22); tail.position.set(0, .03 - CG, -4); tail.scale.set(3.4, 1, 3.6);
-    return { root, blob, night(on) { pool.visible = lod && on > 4; tail.visible = on > 4; brake.emissive.setHex(0xff1408); this.dim = on > 4; }, paint: c => { paint.color.set(c); plain.color.set(c); }, sync(car, time) {
+    return { root, blob, brake, night(on) { pool.visible = lod && on > 4; tail.visible = on > 4; brake.emissive.setHex(0xff1408); this.dim = on > 4; }, paint: c => { paint.color.set(c); plain.color.set(c); }, sync(car, time) {
       root.position.copy(car.p); root.quaternion.copy(car.q); root.userData.wheels = car.wheels;
       wheels.forEach((w, i) => { const k = car.wheels[i]; w.piv.position.y = R - CG + Math.min(.1, k.comp - .07); if (w.front) w.piv.rotation.y = -Math.max(-.6, Math.min(.6, car.steer * (car.fwd < 12 ? 1 : 1.8) + car.beta * .85)); w.spin.rotation.x = k.angle * w.s; });
       brake.emissiveIntensity = car.in.brake > .1 || car.in.hand ? 13 : this.dim ? 3.2 : 1.6;

@@ -23,7 +23,8 @@ export async function buildWorld(scene, renderer, T, time, progress) {
   const town = await buildTown(scene, T, G, tex, kit, { rnd, claim, taken, lampAt: lamps.at, gravel: land.gravel, shade: land.shade }); await breathe();
   const woods = plantForest(scene, T, G, tex, meta, { rnd, shade: land.shade, taken, lampAt: lamps.at }), stones = scatterRocks(scene, T, G, rocks, rockTex, { rnd, taken }); land.finish();
 
+  const follow = cam => { kit.update(cam); land.update(cam); woods.update(cam); stones.update(cam); };
   const setTime = async name => { await light.load(name); light.set(name, G); land.setSky(light.sky.material.uniforms); const on = U.uNight.value; kit.night(on); town.night?.(on); };
   await setTime(time);
-  return { light, U, setTime, trees: woods.count, update(time, cam) { cam.updateMatrixWorld(); light.update(time, cam); kit.update(cam); land.update(cam); woods.update(cam); stones.update(cam); town.update?.(time, cam); } };
+  return { light, U, setTime, bake: () => light.bake(T, follow), trees: woods.count, update(time, cam) { cam.updateMatrixWorld(); light.update(time, cam); follow(cam); town.update?.(time, cam); } };
 }

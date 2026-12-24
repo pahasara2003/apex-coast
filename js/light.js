@@ -5,7 +5,7 @@ const { Vector3: V3, Vector4, Color, ShaderChunk } = THREE, v = x => ({ value: x
 
 export const U = { uS: v(new V3(0, 1, 0)), uSE: v(new V3), uF: v(new V3), uGl: v(new V3), uFd: v(new THREE.Vector2), uUp: v(new V3), uDn: v(new V3), uSd: v(new V3), uNight: v(0), uLamp: v(new V3(5.2, 3.5, 1.9)),
   uHP: v(new V3), uHD: v(new V3(0, 0, 1)), uHR: v(new V3(1, 0, 0)), uHU: v(new V3(0, 1, 0)), uHC: v(new V3), uHI: v(0), tSh: v(null), uAr: v(new Vector4), uSw: v(1), uT: v(0),
-  uLP: v(new V3), uLD: v(new V3(0, 0, 1)), uLI: v(0), uPx: v(700) };                                                                   // lighthouse: lens, beam direction, strength; picture height in pixels
+  uLP: v(new V3), uLD: v(new V3(0, 0, 1)), uLI: v(0), uPx: v(700), tFar: v(null) };                                                                   // lighthouse: lens, beam direction, strength; picture height in pixels
 
 export const VERT = `varying vec3 vW; varying float vSun; uniform sampler2D tSh; uniform vec4 uAr; uniform float uSw,uT;
 float sunAt(vec3 p){ return smoothstep(-.3*uSw,uSw,p.y-texture2D(tSh,(p.xz-uAr.xy)*uAr.zw).r); }
@@ -48,7 +48,9 @@ const LOOK = {
   night: { gain: [3.3, 3.4, 3.7], mist: [.0014, .0052], fog: [.62, .72, .95], glow: [.012, .016, .022], up: 1.0, side: .1, lamps: 1, beam: 20, stars: 1 } };
 
 // three.js turns its shadow samples by a random angle per pixel; after sharpening that shows as dots on smooth paint, so use one angle
-THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '.6');
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replaceAll('interleavedGradientNoise( gl_FragCoord.xy ) * PI2', '.6')
+  .replaceAll('return mix( 1.0, shadow, shadowIntensity );', 'return mix( farSh, shadow, shadowIntensity * ( 1.0 - smoothstep( .68, .97, length( shadowCoord.xy * 2.0 - 1.0 ) ) ) * ( 1.0 - smoothstep( 34.0, 62.0, 1.0 / gl_FragCoord.w ) ) );')
+  .replace('#if NUM_SPOT_LIGHT_COORDS > 0', 'float farSh = 1.0;\n#if NUM_SPOT_LIGHT_COORDS > 0');                                    // live shadows end where the map ends, or where one pixel spans metres of leaf shadow and sparkles; the road goes on with the ones from bake()
 
 const REACH = 44, TEXELS = 1152;                                                                                  // half width of the shadow map in metres, and its size
 export class Light {
@@ -76,15 +78,32 @@ export class Light {
   }
   set(name, field) {
     const i = this.info[name], k = LOOK[name], el = i.elev * Math.PI / 180, az = (i.az - 180) * Math.PI / 180, S = U.uS.value.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)), E = Math.max(...i.E);
-    this.name = name; this.sun.color.setRGB(...i.E.map(x => x / E)); this.sun.intensity = E; U.uSE.value.fromArray(i.E); this.scene.environment = this.sets[name].map; this.scene.environmentIntensity = k.up;
+    this.name = name; this.sun.color.setRGB(...i.E.map(x => x / E)); this.sun.intensity = E; U.uSE.value.fromArray(i.E); this.scene.environment = this.sets[name].map; this.scene.environmentIntensity = this.up = k.up;
     const u = this.sky.material.uniforms; u.t.value = this.sets[name].sky; u.k.value.set(i.skyScale, i.skyV); u.disc.value = name === 'day' ? 1 : 0; this.gain.fromArray(k.gain);
     U.uF.value.fromArray(i.fog.map((x, c) => x * k.fog[c])); U.uGl.value.fromArray(k.glow); U.uFd.value.fromArray(k.mist); U.uUp.value.fromArray(i.sky.map(x => x * k.up)); U.uDn.value.fromArray(i.sky.map((x, c) => (x + i.E[c] * S.y) * [.10, .115, .075][c])); U.uSd.value.fromArray(i.glow.map(x => x * k.side)); U.uNight.value = k.lamps; this.beam = k.beam;
     this.scene.fog = new THREE.Fog(new Color(...U.uF.value.toArray()), 60, 900);                              // for the few things tune() does not touch, such as smoke
     this.lx = new V3().crossVectors(new V3(0, 1, 0), S).normalize(); this.ly = new V3().crossVectors(S, this.lx); this.shadowHeights(field);
   }
+  // The sun's shadows on the whole road, worked out once per time of day into one long strip (along the road, across it). Its smaller copies are averages, so far shadows neither sparkle nor appear out of nothing.
+  bake(T, follow) {
+    const { r, scene, sun } = this, wide = 24, tile = 110, c = sun.shadow.camera, box = q => { Object.assign(c, { left: -q, right: q, top: q, bottom: -q }); c.updateProjectionMatrix(); };
+    if (!this.strip) {
+      const n = Math.ceil(T.len / 5), p = [], uv = [], nor = [], ix = [], P = new V3(); for (let i = 0; i <= n; i++) for (let q = 0; q < 5; q++) { const s = i / n * T.len, d = (q / 4 - .5) * wide; T.point(s, d, P); p.push(P.x, P.y + .04, P.z); uv.push(i / n, q / 4); nor.push(0, 1, 0); if (i < n && q < 4) { const k = i * 5 + q; ix.push(k, k + 5, k + 1, k + 1, k + 5, k + 6); } }
+      const g = new THREE.BufferGeometry(); for (const [k, a, z] of [['position', p, 3], ['normal', nor, 3], ['uv', uv, 2]]) g.setAttribute(k, new THREE.Float32BufferAttribute(a, z)); g.setIndex(ix);
+      const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, depthTest: false, depthWrite: false, fog: false }); m.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <fog_vertex>', 'gl_Position=vec4(uv*2.-1.,0.,1.);'); s.fragmentShader = s.fragmentShader.replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>').replace('#include <opaque_fragment>', 'gl_FragColor=vec4(getShadowMask());'); };
+      this.strip = Object.assign(new THREE.Mesh(g, m), { receiveShadow: true, frustumCulled: false, matrixAutoUpdate: false }); this.strip.n = n;
+      this.far = new THREE.WebGLRenderTarget(Math.min(16384, r.capabilities.maxTextureSize), 64, { format: THREE.RedFormat, depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, anisotropy: 8 }); U.tFar.value = this.far.texture;
+    }
+    const { strip, far, sky } = this, eye = new THREE.PerspectiveCamera(60, 1, 1, 500), out = new THREE.PerspectiveCamera(1, 1, 1, 2), at = new V3(), tiles = Math.ceil(T.len / tile), auto = r.autoClear; out.position.y = 1e6; out.updateMatrixWorld(); box(88); sky.visible = false; scene.add(strip); r.autoClear = false;
+    for (let i = 0; i < tiles; i++) { T.point((i + .5) / tiles * T.len, 0, at); eye.position.copy(at).y += 2; follow(eye); this.aim(at, 2 * 88 / TEXELS); const a = Math.floor(i / tiles * strip.n), b = Math.floor((i + 1) / tiles * strip.n); strip.geometry.setDrawRange(a * 24, (b - a) * 24); r.setRenderTarget(far); r.render(scene, out); }
+    r.setRenderTarget(null); r.autoClear = auto; scene.remove(strip); sky.visible = true; box(REACH);
+  }
+  aim(at, snap) {                                                                                               // whole-texel steps keep shadow edges from crawling
+    const S = U.uS.value, { lx, ly, sun } = this, a = Math.round(at.dot(lx) / snap) * snap, b = Math.round(at.dot(ly) / snap) * snap;
+    sun.target.position.set(0, 0, 0).addScaledVector(lx, a).addScaledVector(ly, b).addScaledVector(S, at.dot(S)); sun.position.copy(sun.target.position).addScaledVector(S, 230); sun.target.updateMatrixWorld(); sun.updateMatrixWorld();
+  }
   update(time, cam) {
     const at = cam.getWorldDirection(this.at).setY(0).normalize().multiplyScalar(REACH * .7).add(cam.position);                              // ahead of the camera: shadows behind it are never seen
-    U.uT.value = time; const S = U.uS.value, { lx, ly, sun } = this, snap = 2 * REACH / TEXELS, a = Math.round(at.dot(lx) / snap) * snap, b = Math.round(at.dot(ly) / snap) * snap;                       // whole-texel steps keep shadow edges from crawling
-    sun.target.position.set(0, 0, 0).addScaledVector(lx, a).addScaledVector(ly, b).addScaledVector(S, at.dot(S)); sun.position.copy(sun.target.position).addScaledVector(S, 230); sun.target.updateMatrixWorld();
+    U.uT.value = time; this.aim(at, 2 * REACH / TEXELS);
   }
 }

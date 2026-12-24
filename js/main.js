@@ -4,7 +4,7 @@ import { Car, Driver, collide, keySteer, H } from './physics.js';
 import { buildWorld } from './world.js';
 import { U, tune } from './light.js';
 import { loadCars } from './car.js';
-import { Post, Glass, Smoke, Sparks, Skids } from './fx.js';
+import { Post, Glass, Bars, Smoke, Sparks, Skids } from './fx.js';
 import { Sound } from './audio.js';
 import { Governor } from './governor.js';
 import { Timing } from './timing.js';
@@ -14,7 +14,7 @@ const $ = i => document.getElementById(i), V3 = THREE.Vector3, calm = matchMedia
 const PAINTS = [['Signal red', '#a80c0c', '#ee3b30'], ['Lagoon', '#03606e', '#1fb3c4'], ['Tangerine', '#cc3a02', '#ff7a2e'], ['Salt white', '#d9dcdc', '#cfd5da'], ['Deep blue', '#07204f', '#3f74dd'], ['Acid lime', '#7d9a05', '#b4d62a']];     // name, paint, and the brighter tone that stands for it on screen
 const RIVALS = [['Vela', '#c9cdd0', '#e6ebf0'], ['Marrow', '#0d1013', '#7b8596'], ['Isidro', '#d08a00', '#f5ae1b'], ['Quill', '#0b3f8f', '#4f94ff'], ['Tamsin', '#4c0f52', '#d071dc']];
 
-const TIMES = { day: 'Day', golden: 'Golden hour', night: 'Night' }, ICONS = { day: 'M8 12a4 4 0 1 0 8 0 4 4 0 0 0-8 0M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4', golden: 'M12 3v5M4.9 10.9l1.4 1.4M2 18h2M20 18h2M19.1 10.9l-1.4 1.4M22 22H2M16 18a4 4 0 0 0-8 0', night: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' }; let time = 'day'; try { time = TIMES[localStorage.time] ? localStorage.time : time; } catch { }
+const TIMES = { day: 'Day', golden: 'Golden hour', night: 'Night' }; let time = 'day'; try { time = TIMES[localStorage.time] ? localStorage.time : time; } catch { }
 let laps = 1; try { laps = clamp(+localStorage.laps || 1, 1, 3); } catch { }
 const T = buildTrack(), renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: false, powerPreference: 'high-performance', stencil: false });
 renderer.debug.checkShaderErrors = location.hash === '#debug';                 // asking for errors forces shaders to compile one by one
@@ -25,17 +25,18 @@ const scene = Object.assign(new THREE.Scene(), { matrixWorldAutoUpdate: false })
 const me = new Car(T, 'You'), rivals = RIVALS.map(([n]) => new Car(T, n)), cars = [me, ...rivals], drivers = cars.map((c, i) => new Driver(c, i ? [0, 1.0, .985, .97, .95, .93][i] : .96, i ? [0, 0, .6, -.6, 1, -1][i] : 0));
 const info = cars.map((c, i) => ({ name: c.name, code: c.name.slice(0, 3).toUpperCase(), tone: i ? RIVALS[i - 1][2] : PAINTS[0][2], grid: i || 6 }));
 const timing = new Timing(T.len, [PLACES[1][1], PLACES[2][1]]); try { const q = JSON.parse(localStorage.record); if (q.lap > 0 && q.sec.length === 3 && q.tr.length === Math.floor(T.len / 20) + 1) timing.record = q; } catch { }
-let board, state = 'load', clock = 0, wall = 0, count = 0, lit = 0, lamp = 0, view = 0, auto = false, wrong = 0, shake = 0, drifted = 0, order = cars, models = [], world, post, smoke, sparks, skids;
+let board, state = 'load', clock = 0, wall = 0, count = 0, lit = 0, lamp = 0, view = 0, auto = false, wrong = 0, shake = 0, drifted = 0, order = cars, models = [], world, post, smoke, sparks, skids, tails;
 function grid() {
   cars.forEach((c, i) => { const slot = i ? i - 1 : 5; c.reset(T.startS - 7 - slot * 8.5, slot % 2 ? 2.9 : -2.9); c.prog = c.s - T.startS; c.nitro = i ? 30 : 45; c.hits.length = 0; c.touched = -9; c.in = { steer: 0, gas: 0, brake: 0, hand: false, nitro: false }; drivers[i].off = 0; });
-  timing.reset(cars, laps); clock = 0; wrong = 0; drifted = 0; order = timing.order(cars); $('warn').hidden = true; board.reset();
+  drivers[0].bias = 0; timing.reset(cars, laps); clock = 0; wrong = 0; drifted = 0; order = timing.order(cars); $('warn').hidden = true; board.reset();
 }
 const show = id => { for (const i of ['menu', 'end', 'pause']) $(i).hidden = i !== id; $('hud').hidden = !!id; };
 const say = (t, kind) => board.say(t, kind);
+const park = () => { grid(); me.reset(2724, -1.5); };                                                          // the menu shows the car standing in the cliff gallery
 function start() { grid(); show(null); state = 'count'; count = 3.9 + Math.random() * .9; lit = 0; board.lights(0); $('hint').hidden = false; camT = null; sound.start(); document.activeElement?.blur(); }
-const menu = () => { grid(); board.lights(-1); board.menu(); sound.ac?.suspend(); state = 'menu'; show('menu'); $('go').focus(); };
+const menu = () => { park(); board.lights(-1); board.menu(); sound.ac?.suspend(); state = 'menu'; show('menu'); $('go').focus(); };
 function finish() {
-  state = 'done'; left = 20; order = timing.order(cars); const place = order.indexOf(me) + 1, other = order[place === 1 ? 1 : 0]; $('title').textContent = place === 1 ? 'You won' : `You finished ${['', '', 'second', 'third', 'fourth', 'fifth', 'last'][place]}`;
+  state = 'done'; left = 20; drivers[0].bias = 2.4; order = timing.order(cars); const place = order.indexOf(me) + 1, other = order[place === 1 ? 1 : 0]; $('title').textContent = place === 1 ? 'You won' : `You finished ${['', '', 'second', 'third', 'fourth', 'fifth', 'last'][place]}`;
   $('sub').textContent = place === 1 ? `${timing.gap(me, other, clock).toFixed(3)} s ahead of ${other.name}` : `${(me.time - other.time).toFixed(3)} s behind ${other.name}`; show('end'); board.results(order, clock); $('again').focus();
 }
 
@@ -61,6 +62,11 @@ function tick() {
   clock += H; const ai = (slow = (slow + 1) % 4) === 0;
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i]; if (ai && (i || auto || state === 'done')) { const gap = me.prog - c.prog, k = i && state === 'race' ? clamp(gap / 700, -.09, .08) : 0; drivers[i].update(H * 4, cars, 1 + k); c.power = 1 + clamp(gap / 900, -.12, .12) * (i ? 1 : 0); if (c.time) { c.in.nitro = false; } }
+    if (state === 'done') {                                                                                     // over the line: pull over, brake hard and stay there; whoever is right behind brakes too, then goes round
+      const I = c.in, gap = me.prog - c.prog, close = c.fwd - me.fwd, go = c.fwd > 1.5, ease = Math.min(1, (20 - left) / 1.1), near = i && c.fwd > 5 && gap > 0 && gap < 11 + close * 1.2 && Math.abs(c.d - me.d) < 2.6;
+      if (!i || near) c.v.multiplyScalar(Math.max(0, 1 - (.22 + 7 / Math.max(1, c.v.length())) * (near && close > 0 && gap < 14 ? 2.2 : 1) * ease * H)); if (i && Math.abs(gap) < 16) c.w.y *= 1 - 5 * H;
+      if (!i || near && gap < 8 + close) { I.gas = 0; I.nitro = false; I.brake = go ? ease : 0; I.hand = !i && !go; if (!i && !go) c.parked = true; }
+    }
     c.step(); c.prog += c.advance; const e = timing.step(c, clock);
     if (e?.lap) {
       if (c === me && e.record && !auto) { timing.record = e.record; try { localStorage.record = JSON.stringify(e.record); } catch { } }
@@ -100,7 +106,7 @@ function effects(dt) {
 let camT = null, fov = 60, swing = 0; const dir = new V3, look = new V3, f = new V3, tmp = new V3, G = {};
 function camera(dt) {
   f.set(0, 0, 1).applyQuaternion(me.q); const v = Math.max(0, me.fwd);
-  if (state === 'load' || state === 'menu') { swing += dt * (calm ? 0 : .12); const wide = cam.aspect > 1.2, a = Math.atan2(f.x, f.z) + .62 + Math.sin(swing) * .5; tmp.set(Math.sin(a), 0, Math.cos(a)); cam.position.copy(me.p).addScaledVector(tmp, wide ? 6.3 : 8.5); cam.position.y += .55 + .25 * Math.sin(swing * .7); look.copy(me.p); if (wide) look.addScaledVector(new V3(tmp.z, 0, -tmp.x), -1.55); look.y += .12; cam.up.set(0, 1, 0); cam.lookAt(look); fov = wide ? 42 : 50; }
+  if (state === 'load' || state === 'menu') { swing += dt * (calm ? 0 : .1); const wide = cam.aspect > 1.2, a = Math.atan2(f.x, f.z) + .49 + Math.sin(swing) * .09; tmp.set(Math.sin(a), 0, Math.cos(a)); cam.position.copy(me.p).addScaledVector(tmp, wide ? 11 : 14); cam.position.y += .42 + .1 * Math.sin(swing * .7); look.copy(me.p); if (wide) look.addScaledVector(new V3(tmp.z, 0, -tmp.x), -1.5); look.y += wide ? .12 : -.6; cam.up.set(0, 1, 0); cam.lookAt(look); fov = 27; }
   else if (state === 'done') { swing += dt * .22; cam.position.copy(me.p).add(tmp.set(Math.sin(swing) * 8, 2.1, Math.cos(swing) * 8)); look.copy(me.p); if (cam.aspect > 1.2) look.addScaledVector(new V3(Math.cos(swing), 0, -Math.sin(swing)), -2.6); cam.lookAt(look); fov = 50; }
   else {
     tmp.copy(f).setY(f.y * .5); if (v > 6) tmp.addScaledVector(dir.copy(me.v).setY(me.v.y * .35).normalize(), .9); tmp.normalize(); if (!camT) camT = { d: tmp.clone(), b: 0, r: 0 }; camT.d.lerp(tmp, 1 - Math.exp(-dt * 7.5)).normalize(); camT.b += (me.boost - camT.b) * (1 - Math.exp(-dt * 3));
@@ -114,11 +120,11 @@ function camera(dt) {
 }
 
 // ---- HUD ----
-const choices = (box, name, list, now, pick) => $(box).append(...list.map(([value, text, color]) => { const l = document.createElement('label'), r = Object.assign(document.createElement('input'), { type: 'radio', name, value, checked: value === now }), s = document.createElement('span'); if (color) { s.style.setProperty('--c', color); l.title = r.ariaLabel = text; } else s.textContent = text; if (ICONS[value]) s.insertAdjacentHTML('afterbegin', `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[value]}"/></svg>`); l.append(r, s); r.onchange = () => { pick(value); try { localStorage[name] = value; } catch { } }; return l; }));
+const choices = (box, name, list, now, pick) => $(box).append(...list.map(([value, text, color]) => { const l = document.createElement('label'), r = Object.assign(document.createElement('input'), { type: 'radio', name, value, checked: value === now }), s = document.createElement('span'); if (color) { s.style.setProperty('--c', color); l.title = r.ariaLabel = text; } else s.textContent = text; l.append(r, s); r.onchange = () => { pick(value); try { localStorage[name] = value; } catch { } }; return l; }));
 function setup() {
-  let paint = PAINTS[0][1]; try { paint = PAINTS.find(p => p[1] === localStorage.paint)?.[1] || paint; } catch { } const tone = c => info[0].tone = PAINTS.find(p => p[1] === c)[2]; tone(paint); board = buildHud(T, timing, cars, info);
+  let paint = PAINTS[0][1]; try { paint = PAINTS.find(p => p[1] === localStorage.paint)?.[1] || paint; } catch { } const tone = c => { const p = PAINTS.find(p => p[1] === c); $('paintname').textContent = p[0]; return info[0].tone = p[2]; }; tone(paint); board = buildHud(T, timing, cars, info);
   choices('paintlist', 'paint', PAINTS.map(p => [p[1], p[0], p[1]]), paint, c => { models[0]?.paint(c); board.tone(tone(c)); });
-  choices('times', 'time', Object.entries(TIMES), time, k => world && pickTime(k)); choices('laps', 'laps', [['1', '1 lap'], ['2', '2 laps'], ['3', '3 laps']], String(laps), n => { laps = +n; if (state === 'menu') grid(); });
+  choices('times', 'time', Object.entries(TIMES), time, k => world && pickTime(k)); choices('laps', 'laps', [['1', '1 lap'], ['2', '2 laps'], ['3', '3 laps']], String(laps), n => { laps = +n; });
 }
 function hud() {
   order = timing.order(cars); board.update(order, clock, state); if (state === 'done') { board.results(order, clock); $('back').textContent = `Main menu in ${Math.max(1, Math.ceil(left))} s`; } if (state === 'race' && clock > .8) board.lights(-1); if (clock > 5) $('hint').hidden = true;
@@ -143,21 +149,23 @@ function step(dt) {
 }
 // Headlights: the player's beam is worked out inside every material, from these four uniforms
 const beamAt = new V3, quat = new THREE.Quaternion;
-function headlight() {                                                                                          // in the menu after dark the same beam is a lamp beside the camera, so the paint can be judged
-  const D = U.uHD.value, R = U.uHR.value, P = U.uHP.value, lamp = state === 'menu' && world.light.name === 'night'; U.uHI.value = lamp ? 3.4 : world.light.beam; lamp ? U.uHC.value.set(1, .97, .88) : U.uHC.value.set(.60, .83, 1.22);
-  if (lamp) { P.copy(cam.position); P.y += 1.2; D.copy(me.p).sub(P); D.y += 1.4; D.normalize(); R.set(D.z, 0, -D.x).normalize(); } else { D.set(0, -.035, 1).normalize().applyQuaternion(me.q); R.set(1, 0, 0).applyQuaternion(me.q); P.copy(me.p).add(beamAt.set(0, .28, 2.4).applyQuaternion(me.q)); }
+function headlight() {                                                                                          // in the menu the same beam is a studio lamp above the car, so the paint can be judged
+  const D = U.uHD.value, R = U.uHR.value, P = U.uHP.value, lamp = state === 'menu'; U.uHI.value = lamp ? { day: 4.5, golden: 3, night: 5 }[world.light.name] : world.light.beam; scene.environmentIntensity = world.light.up * (lamp && world.light.name === 'night' ? 5 : 1); lamp ? U.uHC.value.set(1, .97, .88) : U.uHC.value.set(.60, .83, 1.22);
+  if (lamp) { P.copy(cam.position).lerp(me.p, .45); P.y += 4.2; D.copy(me.p).sub(P).normalize(); R.set(D.z, 0, -D.x).normalize(); } else { D.set(0, -.035, 1).normalize().applyQuaternion(me.q); R.set(1, 0, 0).applyQuaternion(me.q); P.copy(me.p).add(beamAt.set(0, .28, 2.4).applyQuaternion(me.q)); }
   U.uHU.value.crossVectors(D, R);
 }
-function draw(dt) { camera(dt); headlight(); if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); scene.updateMatrixWorld(); post.render(scene, cam, models.map(m => m.root), dt, !calm && state !== 'menu'); }
+const REAR = [[-.74, .74, .29, -1.86, .03], [-.62, -.36, .52, -1.6, .03], [.36, .62, .52, -1.6, .03]], endA = new V3(), endB = new V3(), back = new V3();                                       // light bar and the two lamps above it: from x, to x, height, along, half thickness
+function rearLights() { rivals.forEach((c, i) => { const m = models[i + 1], l = m.brake.emissiveIntensity * 1.6; back.set(0, 0, -1).applyQuaternion(c.q); REAR.forEach(([x0, x1, y, z, r], j) => tails.set(i * 3 + j, endA.set(x0, y, z).applyQuaternion(c.q).add(c.p), endB.set(x1, y, z).applyQuaternion(c.q).add(c.p), r, [l, l * .035, l * .015], 0, back, 0, 22)); }); }
+function draw(dt) { camera(dt); headlight(); post.fin.uniforms.lens.value = state === 'menu' ? cam.position.distanceTo(me.p) + 2.2 : 0; if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); scene.updateMatrixWorld(); rearLights(); post.render(scene, cam, models.map(m => m.root), dt, !calm && state !== 'menu'); }
 
-async function pickTime(name) { time = name; await world.setTime(name); if (time !== name) return; post.gain(world.light.gain); for (const m of models) m.night(U.uHI.value); try { localStorage.time = name; } catch { } }
+async function pickTime(name) { time = name; await world.setTime(name); if (time !== name) return; for (const m of models) m.root.visible = false; world.bake(); for (const m of models) m.root.visible = true; post.gain(world.light.gain); for (const m of models) m.night(U.uHI.value); try { localStorage.time = name; } catch { } }
 async function boot() {
-  setup(); grid(); board.menu(); requestAnimationFrame(frame); const set = p => { $('go').textContent = `Loading ${Math.round(p * 96)}%`; };
-  const [w, make] = await Promise.all([buildWorld(scene, renderer, T, time, set), loadCars()]); world = w; const mine = document.querySelector('#paints input:checked').value;
+  setup(); park(); board.menu(); requestAnimationFrame(frame); const lap = document.querySelector('#trace .lap'), set = (p, text = 'Loading the course') => { const n = Math.round(p * 96); $('pct').textContent = n + '%'; $('step').textContent = text; lap.setAttribute('stroke-dasharray', `${n} 100`); }; set(0);
+  const [w, make] = await Promise.all([buildWorld(scene, renderer, T, time, set), loadCars()]); world = w; const mine = document.querySelector('#paintlist input:checked').value;
   models = cars.map((c, i) => make({ color: i ? RIVALS[i - 1][1] : mine, lod: i > 0, wing: i === 0 || i % 2 === 0 })); for (const m of models) scene.add(m.root, m.blob);
-  smoke = new Smoke(scene); sparks = new Sparks(scene); skids = new Skids(scene); post = new Post(renderer, cars.length); post.glass = new Glass(); await pickTime(time); resize(); cars.forEach((c, i) => models[i].sync(c, 0)); camera(.016); world.update(0, cam);
-  $('go').textContent = 'Preparing graphics'; renderer.setRenderTarget(post.main); const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(null); await ready; state = 'menu'; draw(.016); renderer.getContext().finish();        // take the first-frame hitch now, not on the Start click
-  const b = $('go'); b.textContent = 'Start race'; b.disabled = false; b.focus(); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; $('keysbtn').onclick = () => { const h = $('keylist').hidden = !$('keylist').hidden; $('keysbtn').ariaExpanded = String(!h); };
+  smoke = new Smoke(scene); sparks = new Sparks(scene); skids = new Skids(scene); tails = new Bars(scene, rivals.length * 3); post = new Post(renderer, cars.length); post.glass = new Glass(); await pickTime(time); resize(); cars.forEach((c, i) => models[i].sync(c, 0)); camera(.016); world.update(0, cam);
+  set(1, 'Preparing graphics'); renderer.setRenderTarget(post.main); const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(null); await ready; state = 'menu'; draw(.016); renderer.getContext().finish();        // take the first-frame hitch now, not on the Start click
+  const b = $('go'); b.disabled = false; $('menu').inert = false; b.focus(); $('load').classList.add('gone'); setTimeout(() => $('load').hidden = true, 900); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; $('keysbtn').onclick = () => { const h = $('keylist').hidden = !$('keylist').hidden; $('keysbtn').ariaExpanded = String(!h); };
 }
 boot().catch(e => { console.error(e); window.stuck(e.message || 'a game file did not load'); });
 

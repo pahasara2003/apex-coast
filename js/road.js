@@ -1,7 +1,8 @@
 // The road itself and everything bolted to it: barriers, bridge, galleries, crossings, lamps, signs, ramps.
 import * as THREE from '../vendor/three.module.min.js';
 import { EDGE, clamp, lerp, smooth } from './track.js';
-import { tune, U, AIR } from './light.js';
+import { tune } from './light.js';
+import { Bars, Shafts } from './fx.js';
 import { Bin } from './build.js';
 const { Vector3: V3, BufferGeometry, Float32BufferAttribute: F32, Mesh, InstancedMesh } = THREE, std = o => tune(new THREE.MeshStandardMaterial(o));
 const wrap = (s, L) => ((s % L) + L) % L;
@@ -23,14 +24,17 @@ export async function buildRoad(scene, T, G, tex, lamps, { rnd }) {
   const road = tune(new THREE.MeshStandardMaterial({ normalMap: tex.asphaltN, normalScale: new THREE.Vector2(.5, .5), roughness: .8, vertexColors: true, envMapIntensity: .72 }), { baked: true, edit: s => {
     Object.assign(s.uniforms, { tRd: { value: tex.road }, tZ: { value: tex.noise }, uSt: { value: T.startS } }); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 aR; varying vec3 vR;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvR=aR;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vR; uniform sampler2D tRd,tZ; uniform float uSt; float wet,ruf; float bar(float x,float h,float aa){ return (1.-smoothstep(h-aa*.5,h+aa*.5,abs(x)))*min(1.,h*2./aa); }`)
+      varying vec3 vR; uniform sampler2D tRd,tZ,tFar; uniform float uSt; float wet,ruf; float bar(float x,float h,float aa){ return (1.-smoothstep(h-aa*.5,h+aa*.5,abs(x)))*min(1.,h*2./aa); }`)
       .replace('#include <map_fragment>', `float d=vR.x,w=vR.z,aa=max(fwidth(d),.004),hw=smoothstep(8.2,9.6,w); vec3 t1=texture2D(tRd,vR.xy/4.7).rgb,t2=texture2D(tZ,vR.yx/vec2(97.,31.)).rgb;
       float lw=mix(w,w*.5,hw),x=(fract(d/lw)-.5)*lw,tr=exp(-pow((abs(x)-.86)/.36,2.)); float al=.078*(.45+1.1*t1.r)*(.74+.55*t1.g)*(.78+.44*t2.r); al*=1.-.17*tr-.10*exp(-x*x*6.); ruf=.86-.12*tr;
       wet=smoothstep(.50,.66,t2.g*.72+t1.b*.28+tr*.05-.03*hw)*.8*(1.-min(1.,vColor.g*6.)); al*=1.-.42*wet; ruf=mix(ruf,.24,wet); vec3 c=al*vec3(1.,1.,1.02);
       float worn=clamp(.62+.75*(t1.r-.42)+.5*(t2.b-.5),.25,1.), e=w-.42, wl=bar(d-e,.07,aa)+(1.-hw)*bar(d+e,.07,aa), yl=(1.-hw)*(bar(d-.13,.055,aa)+bar(d+.13,.055,aa))+hw*bar(d+e,.08,aa);
       float dash=step(fract(vR.y/12.),.34); wl+=hw*dash*(bar(d,.07,aa)+bar(d-w*.5,.07,aa)+bar(d+w*.5,.07,aa));
       c=mix(c,vec3(.56,.57,.56),clamp(wl,0.,1.)*worn); c=mix(c,vec3(.55,.35,.045),clamp(yl,0.,1.)*worn); ruf=mix(ruf,.55,clamp(wl+yl,0.,1.)*worn*.8);
-      if(abs(vR.y-uSt)<.9&&abs(d)<e){ float k=mod(floor(d/.6)+floor((vR.y-uSt)/.6),2.); c=mix(vec3(.02),vec3(.6),k)*(.7+.3*worn); ruf=.6; } diffuseColor.rgb=c;`)
+      if(abs(vR.y-uSt)<.9&&abs(d)<e){ float k=mod(floor(d/.6)+floor((vR.y-uSt)/.6),2.); c=mix(vec3(.02),vec3(.6),k)*(.7+.3*worn); ruf=.6; } diffuseColor.rgb=c;
+      #ifdef USE_SHADOWMAP
+      farSh=texture2D(tFar,vec2(vR.y/${T.len.toFixed(3)},d/24.+.5)).r;
+      #endif`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=ruf;').replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale*(1.-.9*wet);')); } });
   const lat = [-1, -.72, -.42, -.14, .14, .42, .72, 1], per = Math.ceil(rows / SECT), nl = lat.length;
   for (let a = 0; a < rows; a += per) {
@@ -85,7 +89,8 @@ export async function buildRoad(scene, T, G, tex, lamps, { rnd }) {
   for (let s = T.bridge[0] + 14; s < T.bridge[1]; s += 38) { const f = frame(s), h = f(0, 0, 0)[1] + 12; more.box(f, -2.8, 2.8, -h, -2.9, -1.1, 1.1); more.box(f, -3.9, 3.9, -4.1, -2.85, -1.35, 1.35); more.box(f, -4.4, 4.4, -h, -h + 4.5, -2.4, 2.4); }
 
   // ---- cliff galleries: vaulted back wall, ribbed ceiling, columns on the open side, lamps down the middle ----
-  const near = { edit: s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=smoothstep(75.,25.,distance(vW,cameraPosition));'); } };              // far lamps are drawn by the glow below
+  const near = { edit: s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=smoothstep(45.,15.,distance(vW,cameraPosition));'); } };              // farther ones are drawn by Bars, below
+  const lens = { edit: s => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance*=smoothstep(45.,15.,distance(vW,cameraPosition))*smoothstep(.3,.8,-inverseTransformDirection(normal,viewMatrix).y);'); } };   // a street lamp shines from its underside only
   const lampM = tune(new THREE.MeshStandardMaterial({ color: 0, emissive: 0xffd9a0, emissiveIntensity: 7 }), near), tubes = [];
   for (const [G0, G1] of T.galleries) {
     sweep([[D - .28, -.3, .22, .10], [D - .28, .8, .3, .14], [D, .95, .3, .14], [D, 3.6, .32, .18], [D - .06, 4.7, .3, .22], [D - .45, 5.7, .26, .24], [D - 1.25, 6.3, .25, .22], [3.2, 6.42, .28, .30], [-1.5, 6.42, .34, .16], [-D + .6, 6.36, .5, .06], [-D - 1.7, 6.3, .8, 0]], G0, G1, 2.5, conc);
@@ -103,13 +108,9 @@ export async function buildRoad(scene, T, G, tex, lamps, { rnd }) {
 
   // ---- street lamps ----
   const pole = new THREE.CylinderGeometry(.07, .12, 1, 8), poles = [], arms = [], heads = []; for (const { s, side, w } of lamps.list) { const d = side * (w + EDGE + .45); poles.push([s, d, 3.9, 0, 1, 8.8, 1]); const y = T.point(s, d, P).y, at = (e, h) => [s, e, y + h - T.point(s, e, P).y]; arms.push([...at(d - side * 1.3, 8.24), 0, 2.7, .08, .08]); heads.push([...at(d - side * 2.6, 8.17), 0, .9, .12, .34]); }
-  place(pole, dark, poles); place(unit, dark, arms, false); const headM = tune(new THREE.MeshStandardMaterial({ color: 0x101010, emissive: 0xffc98a, emissiveIntensity: 1 }), near); place(unit, headM, heads, false);
-  // A lamp 12 cm thick is thinner than a pixel from 60 m on and would blink as it moves across the grid. So each one also has a round glow that never gets smaller than a few pixels, only fainter.
-  { const p = [], a = []; for (const [l, on] of [[heads, 0], [tubes, 1]]) for (const [s, d, h] of l) { T.point(s, d, P); p.push(P.x, P.y + h - .1, P.z); a.push(on); } const g = new BufferGeometry(); g.setAttribute('position', new F32(p, 3)); g.setAttribute('aOn', new F32(a, 1));
-    const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: U,
-      vertexShader: `attribute float aOn; uniform float uPx,uNight; uniform vec2 uFd; uniform vec3 uF,uGl,uS; varying vec3 c; ${AIR} void main(){ vec4 q=modelViewMatrix*vec4(position,1.); float z=max(.1,-q.z),full=uPx*.5*projectionMatrix[1][1]*1.1/z,s=max(full,7.); q.xyz*=1.-min(.5,.8/z); gl_Position=projectionMatrix*q; gl_PointSize=s;
-        c=mix(vec3(1.,.60,.26)*uNight,vec3(1.,.72,.40),aOn)*3.2*pow(full/s,1.3)*smoothstep(22.,75.,z)*clear(position); if(max(c.r,c.b)<.004) gl_Position=vec4(2.,2.,2.,1.); }`,
-      fragmentShader: 'varying vec3 c; void main(){ vec2 q=gl_PointCoord*2.-1.; float a=max(0.,1.-dot(q,q)); gl_FragColor=vec4(c*a*a*a,1.); }' })); m.matrixAutoUpdate = false; m.frustumCulled = false; m.renderOrder = 3; scene.add(m); }
+  place(pole, dark, poles); place(unit, dark, arms, false); const headM = tune(new THREE.MeshStandardMaterial({ color: 0x101010, emissive: 0xffc98a, emissiveIntensity: 1 }), lens); place(unit, headM, heads, false);
+  { const all = [...heads.map(q => [q, 0]), ...tubes.map(q => [q, 1])], bars = new Bars(scene, all.length), A = new V3(), B = new V3(), down = new V3(0, -1, 0); all.forEach(([[s, d, h], on], i) => { T.point(s, d, P); P.y += h - .06; const k = Math.floor(wrap(s, L) / T.ds) % rows, v = on ? [T.tx[k] * 1.3, T.tz[k] * 1.3] : [T.rx[k] * .45, T.rz[k] * .45]; bars.set(i, A.set(P.x - v[0], P.y, P.z - v[1]), B.set(P.x + v[0], P.y, P.z + v[1]), .07, on ? [7, 4.8, 2.5] : [11, 6.4, 2.8], on ? 0 : 1, down, .4, 45); });
+    new Shafts(scene, heads.map(([s, d, h]) => { const p = T.point(s, d, new V3()); p.y += h; return p; })); }
 
   // ---- signs, drawn on canvases ----
   const paint = (w, h, f) => { const c = Object.assign(document.createElement('canvas'), { width: w, height: h }); f(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };

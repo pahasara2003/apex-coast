@@ -45,7 +45,8 @@ export function buildHud(T, timing, cars, info) {                               
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; const pts = []; for (let i = 0; i < T.n; i += 12) { pts.push([T.px[i], T.pz[i]]); x0 = Math.min(x0, T.px[i]); x1 = Math.max(x1, T.px[i]); z0 = Math.min(z0, T.pz[i]); z1 = Math.max(z1, T.pz[i]); }
   const S = 200 / (x1 - x0), MW = 212, MH = (z1 - z0) * S + 12, X = x => (x - x0) * S + 6, Z = z => (z - z0) * S + 6, line = 'M' + pts.map(p => `${X(p[0]).toFixed(1)} ${Z(p[1]).toFixed(1)}`).join('L') + 'Z', iS = Math.floor(T.startS / T.ds);
   const course = `<path class="edge" d="${line}"/><path class="way" d="${line}"/><path class="flag" d="M${X(T.px[iS] - T.rx[iS] * 34)} ${Z(T.pz[iS] - T.rz[iS] * 34)}L${X(T.px[iS] + T.rx[iS] * 34)} ${Z(T.pz[iS] + T.rz[iS] * 34)}"/>`;
-  $('map').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}">${course}</svg>`; $('mapbig').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}">${course}</svg>`;
+  $('map').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}">${course}</svg>`; $('mapbig').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}"><path class="lap" d="${line}"/><path class="flag" d="M${X(T.px[iS] - T.rx[iS] * 34)} ${Z(T.pz[iS] - T.rz[iS] * 34)}L${X(T.px[iS] + T.rx[iS] * 34)} ${Z(T.pz[iS] + T.rz[iS] * 34)}"/></svg>`;
+  $('trace').innerHTML = `<svg viewBox="0 0 ${MW} ${MH.toFixed(0)}"><path class="thin" d="${line}"/><path class="lap" pathLength="100" stroke-dasharray="0 100" d="${line}"/></svg>`;                         // the loading screen draws the lap as files arrive
   $('map').style.aspectRatio = MW / MH; const dots = info.map((d, i) => { const o = el('i', i ? 'dot' : 'dot me'); o.style.setProperty('--tone', d.tone); return o; }); $('map').append(...[...dots].reverse());
   const slice = (w, h) => `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><path class="ground" d="M0 ${h}L${ridge(0, w, 4, h - 6)}L${w} ${h}Z"/><path class="crest" d="M${ridge(0, w, 4, h - 6)}"/></svg>`; $('slope').innerHTML = slice(212, 24) + '<i id="here"></i>';
   let w = 0, h = 0; const size = () => { w = $('map').clientWidth; h = $('map').clientHeight; }; addEventListener('resize', size);                    // measured once: asking every frame forces a page layout
@@ -78,8 +79,7 @@ export function buildHud(T, timing, cars, info) {                               
     $('chart').innerHTML = `<svg width="${W}" height="${Hh}" role="img" aria-label="Places by distance"><path class="ground" d="M${L} ${B}L${ridge(L, R - L, B * .25, B * .75, timing.laps)}L${R} ${B}Z"/>` + marks.map(([t, d]) => `<path class="tick" d="M${x(d)} 0V${Hh}"/><text x="${x(d) + 6}" y="${Hh - 4}">${t}</text>`).join('') + [...cars.keys()].reverse().map(i => { const q = hist[i], a = q[0], b = q.at(-1); return a ? `<g style="--tone:${info[i].tone}"${i ? '' : ' class="me"'}><path d="M${q.map(p => `${x(p[0]).toFixed(1)} ${y(p[1]).toFixed(1)}`).join('L')}"/><text x="${L - 8}" y="${y(a[1]) + 4}" text-anchor="end">${info[i].code}</text>${cars[i].time ? `<text x="${R + 8}" y="${y(b[1]) + 4}">${info[i].code}</text>` : ''}</g>` : ''; }).join('') + '</svg>';
   }
 
-  // ---- menu course band ----
-  $('profile').innerHTML = slice(1000, 100); for (const [i, [name, d]] of PLACES.entries()) { const s = el('span', '', name); s.style.left = d / T.len * 100 + '%'; s.append(el('small', '', i ? `${km(d)} km` : 'Start')); $('profile').append(s); } const peak = el('em', '', `${Math.round(top)} m`); peak.style.left = H.indexOf(top) / 220 * 100 + '%'; $('profile').append(peak);
+  // ---- menu ----
   const menu = () => { set('m-len', `${(T.len / 1000).toFixed(2)} km`); set('m-climb', `${Math.round(H.reduce((a, y, i) => a + Math.max(0, y - (H[i - 1] ?? y)), 0))} m`); set('m-best', timing.record ? fmt(timing.record.lap) : 'Not set'); };
 
   return {
