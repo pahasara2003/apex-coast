@@ -1,0 +1,22 @@
+// node test/net.mjs : names from other people, room links, starting places, the car reports, and what a room accepts
+import assert from 'node:assert/strict'; import { tidy, roomIn, deal, pack, unpack, follow, settle, Room } from '../js/net.js'; import { buildTrack } from '../js/track.js'; import { Car, H } from '../js/physics.js';
+assert.equal(tidy('  Ana   Lu\u0000\u202e '), 'Ana Lu'); assert.equal(tidy('<img src=x onerror=alert(1)>'), 'img src=x on'); assert.equal(tidy('🏎🏎🏎🏎🏎🏎🏎🏎🏎🏎🏎🏎🏎'), '🏎'.repeat(12)); assert.equal(tidy(null), ''); assert.equal(tidy('José'), 'José');
+for (const t of ['#room=K7F2QM', 'k7f 2qm', ' K7F-2QM ', 'https://example.org/game/#room=K7F2QM']) assert.equal(roomIn(t), 'K7F2QM'); for (const t of ['', '#debug', 'K7F2Q', 'K7F2QM7', 'K0F2QM', '#room=K7F2QM"><b>', 'https://example.org/K7F2QM']) assert.equal(roomIn(t), undefined);
+for (const people of [[0], [0, 1], [0, 3, 5], [0, 1, 2, 3, 4, 5]]) for (let turn = 0; turn < 7; turn++) { const s = deal(people, turn); assert.deepEqual([...s].sort(), [0, 1, 2, 3, 4, 5], 'everybody gets a place of their own'); for (const p of people) assert(s[p] >= 6 - people.length, 'people start behind the computer cars'); }
+assert.deepEqual(deal([0]), [5, 0, 1, 2, 3, 4]); assert.notDeepEqual(deal([0, 1], 0), deal([0, 1], 1)); console.log('ok   names, links, starting places');
+
+const T = buildTrack(), a = new Car(T, 'a'), b = new Car(T, 'b'); a.reset(400, -2, 50); a.prog = 400 - T.startS; b.reset(400, -2, 50); b.prog = a.prog; Object.assign(a.in, { gas: 1, steer: .02, nitro: true });
+const bad = [new ArrayBuffer(0), new ArrayBuffer(90), new ArrayBuffer(4e4), 'text', null, new Float32Array(22).fill(NaN).buffer, new Float32Array(22).fill(1e9).buffer]; for (const x of bad) assert.equal(unpack(x), null);
+// a drives here; b is its copy in another browser, fed 25 reports a second that arrive 80 ms late, one in five lost
+const post = []; let worst = 0, jump = 0, heard = 0; const was = b.p.clone();
+for (let i = 0, clock = 0; i < 240 * 12; i++) { clock += H; a.in.steer = Math.sin(clock * 1.3) * .25; a.step(); a.prog += a.advance; if (i % 10 === 0 && i % 50) post.push([clock + .08, pack(3, clock, [[4, a]])]); while (post[0]?.[0] <= clock) { const r = unpack(post.shift()[1]); assert.equal(r.race, 3); assert.equal(r.cars[0].seat, 4); follow(b, r.cars[0], clock - r.clock); heard++; }
+  settle(b, H); b.step(); b.prog += b.advance; if (clock > 1) { worst = Math.max(worst, b.p.distanceTo(a.p)); jump = Math.max(jump, Math.abs(b.p.distanceTo(was) - b.v.length() * H)); } was.copy(b.p); }
+assert(heard > 200 && worst < 1.2 && jump < .12, `copy off by ${worst}, jumps ${jump}`); assert(Math.abs(a.prog - b.prog) < 1.5); console.log(`ok   a car seen from another browser is at most ${worst.toFixed(2)} m off, uneven steps under ${(jump * 100).toFixed(1)} cm`);
+
+// The host's rules, with stand-in connections
+const sent = [], seen = [], fake = () => ({ open: true, closed: false, send(m) { sent.push([this, m]); }, close() { this.closed = true; } }), on = new Proxy({}, { get: (_, k) => (...x) => seen.push([k, ...x]) });
+const room = new Room({ name: 'Host', paint: 9 }, on); Object.assign(room, { host: true, ready: true }); room.people.set(0, room.card(room.me, 0)); const links = Array.from({ length: 6 }, () => { const l = { conn: fake(), seat: null, heard: 0 }; room.links.set(l.conn, l); return l; });
+room.hear(links[0], { k: 'sector', t: 5, top: 5, race: 1 }); assert(!seen.length, 'a stranger without a seat is ignored'); links.forEach((l, i) => room.hear(l, { k: 'me', v: 1, name: `<b>P${i}`, paint: 'x' }));
+assert.deepEqual(links.map(l => l.seat), [1, 2, 3, 4, 5, null]); assert(sent.some(([c, m]) => c === links[5].conn && m.k === 'no'), 'the seventh is refused'); assert.deepEqual(room.people.get(1), { name: 'bP0', paint: 0 }); assert.equal(room.people.get(0).paint, 0);
+sent.length = seen.length = 0; room.hear(links[1], { k: 'sector', seat: 0, t: 31.5, top: 60, race: 1 }); assert.equal(sent.length, 4, 'passed on to the other four'); assert(sent.every(([c, m]) => m.seat === 2 && c !== links[1].conn), 'nobody can speak for another seat'); room.hear(links[1], { k: 'sector', t: '9', top: 1 }); assert.equal(sent.length, 4);
+room.hear(links[1], { k: 'start' }); room.hear(links[1], { k: 'stop' }); assert(!seen.some(([k]) => k === 'start' || k === 'stop'), 'only the host starts a race'); room.drop(links[1]); assert(!room.people.has(2) && seen.some(([k, s]) => k === 'out' && s === 2)); console.log('ok   seats, a full room, leaving, who may say what');

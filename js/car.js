@@ -7,12 +7,12 @@ const FAR = { edit: s => { s.fragmentShader = s.fragmentShader.replace('#include
 const CG = .44, R = .384, WH = [[.98, 1.555], [-.98, 1.555], [.98, -1.244], [-.98, -1.244]];
 
 export async function loadCars() {
-  const [g, ao] = await Promise.all([new GLTFLoader().loadAsync('assets/car.glb'), new THREE.TextureLoader().loadAsync('assets/car_ao.webp'), document.fonts.load('700 62px "Saltline Condensed"')]); ao.flipY = false; ao.channel = 1;
+  const [g, ao] = await Promise.all([new GLTFLoader().loadAsync('assets/car.glb'), new THREE.TextureLoader().loadAsync('assets/car_ao.webp'), document.fonts.load('700 62px "Apex Condensed"')]); ao.flipY = false; ao.channel = 1;
   const node = n => g.scene.getObjectByName(n), std = o => tune(new THREE.MeshStandardMaterial(o)), phy = o => tune(new THREE.MeshPhysicalMaterial(o));
   const twill = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }), c = twill.getContext('2d');
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { c.fillStyle = (x + y) % 4 < 2 ? '#4a4d50' : '#191a1c'; c.fillRect(x * 4, y * 4, 4, 4); }
   const tw = new THREE.CanvasTexture(twill); tw.wrapS = tw.wrapT = THREE.RepeatWrapping; tw.repeat.set(4, 4); tw.colorSpace = THREE.SRGBColorSpace; tw.anisotropy = 4;
-  const plate = Object.assign(document.createElement('canvas'), { width: 256, height: 76 }), p = plate.getContext('2d'); p.fillStyle = '#e9e9e4'; p.fillRect(0, 0, 256, 76); p.fillStyle = '#15181b'; p.font = '700 62px "Saltline Condensed", sans-serif'; p.textAlign = 'center'; p.fillText('SLT 07', 128, 60);
+  const plate = Object.assign(document.createElement('canvas'), { width: 256, height: 76 }), p = plate.getContext('2d'); p.fillStyle = '#e9e9e4'; p.fillRect(0, 0, 256, 76); p.fillStyle = '#15181b'; p.font = '700 62px "Apex Condensed", sans-serif'; p.textAlign = 'center'; p.fillText('APX 07', 128, 60);
   const plateT = new THREE.CanvasTexture(plate); plateT.colorSpace = THREE.SRGBColorSpace; plateT.flipY = false;
   const M = {
     Trim: phy({ color: 0x0b0c0d, metalness: .3, roughness: .32, clearcoat: 1, clearcoatRoughness: .05, aoMap: ao }), Black: std({ color: 0x0c0d0e, roughness: .62, aoMap: ao }), Accent: std({ color: 0x6d1a10, roughness: .55, aoMap: ao }),

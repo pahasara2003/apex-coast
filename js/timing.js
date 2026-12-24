@@ -8,11 +8,13 @@ export class Timing {
     this.laps = laps; this.best = [Infinity, Infinity, Infinity]; this.fast = { t: Infinity, car: null };
     for (const c of cars) Object.assign(c, { tr: new Float32Array(Math.ceil((this.len * laps + BACK) / STEP) + 2), k: -1, sec: [], done: [], mark: 0, lapStart: 0, lap: 0, time: 0, best: 0, top: 0 });
   }
-  // Call after every move. Returns what was just completed: { sector, t } and, at the line, { lap, fastest, record }
+  // Call after every move. Returns what was just completed: { sector, t } and, at the line, { lap, fastest, record }. Cars marked far are driven in another browser, which sends its own sector times.
   step(c, clock) {
     const k = Math.min(c.tr.length - 1, Math.floor((c.prog + BACK) / STEP)); while (c.k < k) c.tr[++c.k] = clock; if (c.time) return null; c.top = Math.max(c.top, c.fwd);
-    const n = c.sec.length % 3; if (c.prog < c.lap * this.len + this.cuts[n]) return null;
-    const t = clock - c.mark, ev = { sector: n, t }; c.mark = clock; c.sec.push(t); this.best[n] = Math.min(this.best[n], t); if (n < 2) return ev;
+    return c.far || c.prog < c.lap * this.len + this.cuts[c.sec.length % 3] ? null : this.split(c, clock);
+  }
+  split(c, clock) {
+    const n = c.sec.length % 3, t = clock - c.mark, ev = { sector: n, t }; c.mark = clock; c.sec.push(t); this.best[n] = Math.min(this.best[n], t); if (n < 2) return ev;
     ev.lap = clock - c.lapStart; c.done.push(ev.lap); c.best = Math.min(...c.done); if (ev.lap < this.fast.t) { this.fast = { t: ev.lap, car: c }; ev.fastest = true; }
     if (!this.record || ev.lap < this.record.lap) ev.record = { lap: ev.lap, sec: c.sec.slice(-3), tr: Array.from({ length: Math.floor(this.len / STEP) + 1 }, (_, i) => +(this.at(c, c.lap * this.len + i * STEP) - c.lapStart).toFixed(3)) };
     c.lapStart = clock; if (++c.lap >= this.laps) c.time = clock; return ev;

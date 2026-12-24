@@ -1,8 +1,10 @@
-# Saltline
+# Apex Coast
 
-A realistic 3D arcade racer for the browser. Five rivals and 8.8 km of misty north coast road: a harbor town, sea cliffs and a bridge, a fir-covered mountain pass, farmland and a highway, with nitro, drifting and ramps.
+<img src="assets/logo.svg" alt="Apex Coast" width="520">
 
-Pick the paint, the time of day (day, golden hour or night) and one to three laps. Your best lap is kept in the browser, and later laps are timed against it. The results stay up for 20 seconds, then the menu returns.
+A realistic 3D arcade racer for the browser. Five rivals and 8.8 km of misty north coast road: a harbor town, sea cliffs and a bridge, a fir-covered mountain pass, farmland and a highway, with nitro, drifting and ramps. Race alone or with up to five friends.
+
+The menu has four doors: **Race** against the computer, **Create room**, **Join room**, and **Garage** for your name and paint. Every race is by day, at golden hour or at night, over one to three laps. Your best lap is kept in the browser, and later laps are timed against it. The results stay up for 20 seconds, then the menu returns.
 
 ## Play
 
@@ -24,6 +26,18 @@ Then open <http://localhost:4321>. It needs a server because browsers block modu
 | T | timing tower: gap to the car ahead, or to the leader |
 
 Drifting, jumps, slipstreaming, close passes and taking rivals out all refill the nitro.
+
+### With friends
+
+1. One person picks **Create room** and shares the code (six letters and numbers) or the link.
+2. The others pick **Join room** and type the code, or just open the link.
+3. Everybody's car appears on the grid with its name. Whoever opened the room picks the time of day and the laps and starts the race.
+
+Up to six people fit in a room, and every seat without a person gets a computer driver. Names show in the running order, the results and the place chart.
+
+- There is no pause: `P` opens the menu while the race goes on. If somebody leaves, a computer driver takes over their car. If the host leaves, the others race on by themselves and the room closes.
+- The browsers connect straight to each other through [PeerJS](https://peerjs.com), whose free public server only introduces them. Players in a room can therefore see each other's IP address, so share links with people you know.
+- Some mobile, school and office networks block direct connections. The game says so after 20 seconds; another network usually helps.
 
 ### On screen
 
@@ -47,15 +61,18 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
 | `js/car.js`, `js/fx.js`, `js/audio.js` | car materials; post effects, blending of frames that keeps far detail steady, lighthouse beam, lobby background blur, glass panels, lamp and rear light bars, and particles; synthesised sound |
 | `js/governor.js` | picks the internal resolution from frame times; the canvas size never changes |
 | `js/timing.js` | gaps, sectors, laps, best-lap comparison |
+| `js/net.js` | rooms for racing with friends: seats, names, shared clock, car reports 25 times a second, smoothing |
 | `js/hud.js` | running order, lap card, map, instruments, results |
 | `js/main.js` | race rules, input, camera, menus |
-| `tools/` | Blender and Python scripts that produce `assets/` from the downloaded scans |
+| `tools/` | Blender and Python scripts that produce `assets/` from the downloaded scans; `logo.py` draws the logo, `tiles.mjs` photographs the menu's pictures in the running game |
 
 ## Test
 
     node test/physics.mjs                    # car behaviour, no browser
     node test/timing.mjs                     # gaps, sectors and laps, no browser
     node test/governor.mjs                   # resolution controller, no browser
+    node test/net.mjs                        # names, seats, car reports and room rules, no browser
+    CHROME=<chromium> node test/friends.mjs  # two players in one room, needs internet (server running)
     CHROME=<chromium> node test/race.mjs     # menus, keys, pause, full race (server running)
     CHROME=<chromium> node test/overlap.mjs  # surfaces that would flicker (server running)
     CHROME=<chromium> node test/live.mjs     # frame rate on this machine
@@ -66,5 +83,5 @@ The browser tests need `playwright-core`; set `PW` to a folder that has it in `n
 
 - Car: based on [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © Darmstadt Graphics Group GmbH, original model by Unity Fan, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: logos removed, parts merged and simplified, wing, light bar, diffuser and exhausts added.
 - Sky, ground, rock and plant scans: [Poly Haven](https://polyhaven.com), CC0.
-- [three.js](https://threejs.org), MIT. Icons for the time of day: [Lucide](https://lucide.dev), ISC.
-- Typefaces, SIL Open Font License, both modified and renamed: Saltline Sans from [Mona Sans](https://github.com/github/mona-sans) (fewer weights and characters, plain zero in the tabular figures) and Saltline Condensed from Saira (digits of equal width), used on signs. The licence texts are in `assets/fonts/` and `vendor/`.
+- [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), MIT.
+- Typefaces, SIL Open Font License, both modified and renamed: Apex Sans from [Mona Sans](https://github.com/github/mona-sans) (fewer weights and characters, plain zero in the tabular figures) and Apex Condensed from Saira (digits of equal width), used on signs. The licence texts are in `assets/fonts/` and `vendor/`.
