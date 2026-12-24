@@ -8,7 +8,7 @@ The menu has four doors: **Race** against the computer, **Create room**, **Join 
 
 ## Play
 
-**[Play it in the browser](https://pahasara2003.github.io/saltline/)**: a keyboard and a graphics chip from the last few years are enough.
+**[Play it in the browser](https://pahasara2003.github.io/apex-coast/)**: a keyboard and a graphics chip from the last few years are enough.
 
 To run your own copy:
 
