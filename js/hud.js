@@ -1,10 +1,11 @@
 // Everything flat on top of the 3D picture: race graphics, menu course profile and results. The numbers come from timing.js.
 import { fmt } from './timing.js';
+import { touch } from './touch.js';
 const $ = i => document.getElementById(i), el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), sign = (t, d = 3) => (t < 0 ? '−' : '+') + Math.abs(t).toFixed(d);
 export const PLACES = [['Sea cliffs', 0], ['Mountain pass', 3238], ['Farmland', 5138], ['Highway', 6728], ['Harbor', 8258]];                            // metres from the start line
 // One flat emblem per seat, drawn on a 16 x 16 grid
-const MARKS = ['M8 .5 15.5 8 8 15.5.5 8ZM8 5 5 8l3 3 3-3Z', 'M7 1v14H1C5 11 7 6 7 1Zm2 4c0 4 2 7 6 10H9Z', 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z', 'M1.5 9.5a6.5 6.5 0 0 1 13 0ZM1.5 11.5h13V14h-13Z', 'M15 1C6 1.5 1.5 7 1 15l3.5-3.5C11 11.5 15 8 15 1Z', 'M1 2h4l4.5 6L5 14H1l4.5-6ZM7.5 2h3L15 8l-4.5 6h-3L12 8Z'];
+export const MARKS = ['M8 .5 15.5 8 8 15.5.5 8ZM8 5 5 8l3 3 3-3Z', 'M7 1v14H1C5 11 7 6 7 1Zm2 4c0 4 2 7 6 10H9Z', 'M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 4a3 3 0 1 1 0 6 3 3 0 0 1 0-6Z', 'M1.5 9.5a6.5 6.5 0 0 1 13 0ZM1.5 11.5h13V14h-13Z', 'M15 1C6 1.5 1.5 7 1 15l3.5-3.5C11 11.5 15 8 15 1Z', 'M1 2h4l4.5 6L5 14H1l4.5-6ZM7.5 2h3L15 8l-4.5 6h-3L12 8Z'];
 const mark = ({ seat, tone }) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'mark'); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--tone', tone); p.setAttribute('d', MARKS[seat]); p.setAttribute('fill-rule', 'evenodd'); s.append(p); return s; };
 const placeAt = d => PLACES.findLast(p => d >= p[1]) || PLACES[0], ROW = 2.15, MORE = .7;
 
@@ -17,8 +18,8 @@ export function buildHud(T, timing, cars, info) {                               
   const ridge = (x0, w, y0, h, n = 1) => Array.from({ length: n }, (_, l) => H.map((y, i) => `${(x0 + (l + i / 220) * w / n).toFixed(1)} ${(y0 + h - (y - low) / (top - low) * h).toFixed(1)}`)).flat().join('L');
 
   // ---- timing tower: places change at once, gaps twice a second and to a tenth, as on television ----
-  const rows = info.map((d, i) => { const r = el('div', i ? 'car' : 'car me'), g = el('span', 'gap'), p = el('span', 'pos'), t = el('i', 'note'), n = el('span', 'who'); r.append(p, mark(d), n, t, g); $('rows').append(r); return { r, g, p, t, n, at: -1, top: -1, until: 0 }; });
-  let toLeader = false, held = 0, shown = 6;
+  const rows = info.map((d, i) => { const r = el('div', i ? 'car' : 'car me'), g = el('span', 'gap'), p = el('span', 'pos'), t = el('i', 'note'), n = el('span', 'who'); r.append(p, mark(d), n, t, g); $('rows').append(r); return { r, g, p, t, n, at: -1, top: -1, until: 0, ahead: null, held: 0 }; });
+  let toLeader = false;
   function tower(order, clock, racing, gaps) {
     const pos = order.indexOf(me) + 1;
     order.forEach((c, i) => {
@@ -28,7 +29,11 @@ export function buildHud(T, timing, cars, info) {                               
       const g = !i ? (toLeader ? 'Leader' : 'Interval') : clock < 6 && !c.time ? '' : sign(timing.gap(order[toLeader ? 0 : i - 1], c, clock), 1); if (w.text !== g) { w.text = g; w.g.textContent = g; }
     });
     const lap = Math.min(me.lap + 1, timing.laps); if (last.lap !== lap * 10 + timing.laps) { last.lap = lap * 10 + timing.laps; $('lapno').replaceChildren('Lap ', el('b', '', lap), `/${timing.laps}`); }
-    if (pos === shown) held = 0; else if (++held > 5) { held = 0; if (racing && clock > 3) { const up = pos < shown, o = order[up ? pos : pos - 2]; say(up ? `P${pos}, past ${who.get(o).name}` : `${who.get(o).name} takes P${pos - 1}`, up ? 'good' : 'bad'); } shown = pos; }
+    // Each rival is watched by itself, so the message names the car that really was passed. A change counts once it has lasted six updates.
+    let up, by; order.forEach((c, i) => {
+      if (c === me) return; const w = rows[cars.indexOf(c)], ahead = i < pos - 1; w.ahead ??= ahead; if (w.ahead === ahead) { w.held = 0; return; } if (++w.held < 6) return; w.ahead = ahead; w.held = 0; if (ahead) by = c; else up ||= c;                     // of several at once the one nearest to the player
+    });
+    if ((up || by) && racing && clock > 3) { const i = who.get(me).name, own = i === 'You', o = who.get(up || by).name; say(up ? `${i} ${own ? 'overtake' : 'overtakes'} ${o}, P${pos}` : `${o} overtakes ${own ? 'you' : i}, P${pos}`, up ? 'good' : 'bad'); }
   }
 
   // ---- lap card ----
@@ -63,7 +68,9 @@ export function buildHud(T, timing, cars, info) {                               
     const t = clock - then; if (t > .012) { if (t < .5) { const q = 1 - Math.exp(-t * 7); gy += (clamp((me.fwd - v0) / t / 9.81, -2, 2) - gy) * q; gx += (clamp(me.fwd * me.w.y / 9.81, -2, 2) - gx) * q; } v0 = me.fwd; then = clock; } else if (t < 0) then = clock; u.g.value.set(-gx, gy);                                                                // the dot moves the way the driver is pushed
   }
 
-  let quiet = 0; const say = (t, kind = '') => { $('say').replaceChildren(el('i', kind), t); $('say').hidden = false; clearTimeout(quiet); quiet = setTimeout(() => $('say').hidden = true, 2300); };
+  // On a touch screen a message has only the gap between the running order and the lap time, so two long names take several lines there
+  const GAP = 'left:calc(50% - 1.2em);top:1.4em;padding:.6em .9em;font-size:clamp(1em,1.8vw,1.25em);width:max-content;max-width:max(13em,100% - 36em);white-space:normal;text-wrap:balance;overflow-wrap:anywhere';
+  let quiet = 0; const say = (t, kind = '') => { $('say').style.cssText = touch.on ? GAP : ''; $('say').replaceChildren(el('i', kind), t); $('say').hidden = false; clearTimeout(quiet); quiet = setTimeout(() => $('say').hidden = true, 2300); };
   const lights = n => { if (last.lights === n) return; last.lights = n; $('lights').hidden = n < 0; [...$('lights').children].forEach((l, i) => l.className = i < n ? 'lit' : ''); };
 
   // ---- results ----
@@ -83,7 +90,7 @@ export function buildHud(T, timing, cars, info) {                               
   const menu = () => { set('m-len', `${(T.len / 1000).toFixed(2)} km`); set('m-climb', `${Math.round(H.reduce((a, y, i) => a + Math.max(0, y - (H[i - 1] ?? y)), 0))} m`); set('m-best', timing.record ? fmt(timing.record.lap) : 'Not set'); };
 
   return {
-    say, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; shown = 6; held = 0; keep = null; $('say').hidden = true; for (const w of rows) { w.at = -1; w.until = 0; w.t.className = 'note'; } },
+    say, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; keep = null; $('say').hidden = true; for (const w of rows) { w.at = -1; w.until = 0; w.ahead = null; w.held = 0; w.t.className = 'note'; } },
     update(order, clock, state) {                                                                              // called 15 times a second; only the car panel needs every call
       if (!w) size(); tower(order, clock, state === 'race', beat % 7 === 0); if (beat % 2) lapCard(clock); else map(); speed(); beat++;
     }

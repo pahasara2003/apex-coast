@@ -1,0 +1,9 @@
+{"cylinders": 12, "layout": "V", "bank_angle": 60,
+ "firing_order": [1,12,4,9,2,11,6,7,3,10,5,8], "intervals": [60,60,60,60,60,60,60,60,60,60,60,60],
+ "pipes": [[1,2,3],[4,5,6],[7,8,9],[10,11,12]],
+ "displacement_cc": 6498, "turbos": 0, "idle": 1000, "limit": 8500, "crackle": 0.8, "rough": 0.7,
+ "special": "On throttle a hard, even V12 howl on multiples of order 1.5 (three cylinders per collector): order 6 leads to about 6000 rpm, order 3 above. Off throttle hollower with crackle. Single-clutch gearbox: abrupt cut and bang at a change.",
+ "sources": {"firing_order": ["https://en.wikipedia.org/wiki/Lamborghini_V12", "dealer page found by web search, address not kept"],
+  "displacement": ["https://en.wikipedia.org/wiki/Lamborghini_V12", "https://www.wikiwand.com/en/articles/Aventador"],
+  "limit": ["Car and Driver 2012 LP700-4 test sheet: redline and fuel cutoff 8500", "maker's data sheet: 700 hp at 8250"]},
+ "assumed": ["idle rpm", "pipes: three neighbours per collector, fits the strong order 1.5 series in the recording", "crackle and gear change character"]}

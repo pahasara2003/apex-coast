@@ -1,0 +1,9 @@
+#!/bin/bash
+# bl script.py [args]: Blender without a window. Two run at a time on this laptop, the rest wait in the order they came.
+d=$(dirname "$(readlink -f "$0")")/slots; mkdir -p "$d/queue"; t=$d/queue/$(date +%s%N)-$$; : > "$t"; trap 'rm -f "$t"' EXIT
+while :; do
+  n=0; for f in "$d"/queue/*; do kill -0 "${f##*-}" 2>/dev/null || { rm -f "$f"; continue; }; [ "$f" = "$t" ] && break; n=$((n+1)); done
+  if [ $n -lt 2 ]; then for i in 1 2; do exec 9>"$d/$i"; flock -n 9 && break 2; done; fi; sleep .5
+done
+s=$1; shift
+nice -n 10 blender -b --factory-startup -noaudio --python-exit-code 1 -P "$s" -- "$@"

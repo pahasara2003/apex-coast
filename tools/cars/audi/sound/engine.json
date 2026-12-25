@@ -1,0 +1,7 @@
+{"cylinders": 10, "layout": "V10, 90 degree bank, shared crank pins, 5204 cc, no turbo, mid engine",
+ "firing_order": [1, 6, 5, 10, 2, 7, 3, 8, 4, 9], "intervals": [90, 54, 90, 54, 90, 54, 90, 54, 90, 54],
+ "pipes": [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]], "displacement": 5204, "turbos": 0, "idle": 830, "limit": 8700, "crackle": 0.7,
+ "special": "Uneven 90/54 degree firing puts order 2.5 on top of the plain V10's order 5: a hoarse, warbling howl; off throttle low half orders burble, and it crackles on lift-off and at gear changes.",
+ "facts": {"intervals": "Audi press pages (alternating 54 and 90, shared pins) and Wikipedia 'Lamborghini V10'; confirmed here: order 2.5 is among the strongest from idle to limiter",
+  "firing_order": "Audi press page 'The ENGINE' and a P0307 repair guide for the R8", "limit": "Audi press page (8700) ; measured upshifts at about 8500", "idle": "measured in Freesound 457733, no printed source found",
+  "pipes": "assumed: one pipe per bank, crosstalk ignored; which gap comes first follows from the 90 degree bank"}}

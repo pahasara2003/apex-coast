@@ -1,0 +1,7 @@
+{"cylinders": 16, "layout": "W16: two 15 degree VR8 banks", "bank_angle": 90, "displacement_cc": 7993,
+ "firing_order": [1,14,9,4,7,12,15,6,13,8,3,16,11,2,5,10], "intervals": [45,45,45,45,45,45,45,45,45,45,45,45,45,45,45,45],
+ "pipes": [[1,2,3,4,5,6,7,8],[9,10,11,12,13,14,15,16]], "bank_pattern": "L R R L L R R L R L L R R L L R",
+ "turbos": 4, "turbo_note": "two-stage: two up to about 3800 rpm, then all four", "idle": 750, "limit": 6700,
+ "special": "On throttle a deep, dense growl of half orders 1.5 to 5 under turbo rush, the firing order 8 itself is weak; off throttle the noise drops away and the low orders stand clear, falling very slowly; at a gear change a short wastegate breath, no loud crackle.",
+ "checked": {"two sources": ["cylinders", "layout", "bank_angle", "displacement", "turbos", "45 degree intervals"], "one source": ["firing_order (whichcar.com.au, for the Veyron engine)", "turbo switch at 3800 rpm", "limit = published red line 6700; the dyno clip tops out near 6650"],
+  "measured": ["idle 750 rpm from a cold start clip, tracking confidence only 0.43"], "assumed": ["cylinders 1-8 are one bank, 9-16 the other, each with its own pipe", "gear change sound, not measured"]}}

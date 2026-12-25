@@ -2,7 +2,7 @@
 // Seats are numbered 0 to 5. Seat 0 opened the room; it also drives the computer cars and passes on what the others send.
 import { Vector3, Quaternion } from '../vendor/three.module.min.js';
 export const SEATS = 6;
-const VERSION = 1, PREFIX = 'apexcoast-', SIZE = 20, SILENT = 9, WAIT = 20;                                   // SILENT: seconds without a word before somebody counts as gone
+const VERSION = 2, PREFIX = 'apexcoast-', SIZE = 20, SILENT = 9, WAIT = 20;                                   // SILENT: seconds without a word before somebody counts as gone
 export const now = () => performance.now() / 1000;
 // Names come from other people's browsers and end up on the page: no markup, no control characters, twelve letters at most
 export const tidy = s => [...String(s ?? '').normalize('NFC').replace(/[\p{C}<>&"]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 12).join('').trim();
@@ -11,6 +11,12 @@ const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ', newRoom = () => Array.from(c
 export const roomIn = text => /(?:^|#room=)([2-9A-HJ-NP-Z]{3})[\s-]?([2-9A-HJ-NP-Z]{3})$/i.exec(String(text).trim())?.slice(1).join('').toUpperCase();
 // Starting places by seat: computer cars in front, people behind them, taking turns from race to race
 export function deal(people, turn = 0) { const out = [], rest = [...Array(SEATS).keys()].filter(s => !people.includes(s)); rest.forEach((s, i) => { out[s] = i; }); people.forEach((s, i) => { out[s] = rest.length + (i + turn) % people.length; }); return out; }
+
+// Which car stands in which seat, the same on every screen: people drive what they chose, each computer driver the car of its own seat number, or one nobody has if that is taken
+export function rides(people, count) {                                                                         // people: seat -> { car }
+  const out = [], used = Array(count).fill(0), take = (s, k) => { out[s] = k; used[k]++; }; for (const [s, p] of people) take(s, p.car < count ? p.car : 0);
+  for (let s = 0; s < SEATS; s++) if (out[s] === undefined) { const cost = k => used[k] * 9 + (k === s ? 0 : k && k < SEATS ? 2 : 1); take(s, used.reduce((a, _, k) => cost(k) < cost(a) ? k : a, 0)); } return out;
+}
 
 // ---- cars on the wire: race number, race clock, then twenty numbers per car ----
 export function pack(race, clock, list) {                                                                      // list: [seat, car]
@@ -37,7 +43,7 @@ function ticker(fn) { try { const w = new Worker(URL.createObjectURL(new Blob(['
 
 export class Room {
   // on: change() somebody came, went or changed; closed(why); start(message); sector(message); cars(report, from); out(seat); stop(); tick()
-  constructor(me, on) { Object.assign(this, { me, on, seat: 0, host: false, id: '', people: new Map, links: new Map, set: {}, busy: false, ready: false, gone: false, offset: 0, rtt: Infinity, asked: 0 }); }
+  constructor(me, on, cars = 1, paints = 1) { Object.assign(this, { me, on, cars, paints, seat: 0, host: false, id: '', people: new Map, links: new Map, set: {}, busy: false, ready: false, gone: false, offset: 0, rtt: Infinity, asked: 0 }); }
   async begin(id) {
     this.host = !id; this.id = id || ''; this.since = now(); this.stopTick = ticker(() => this.beat());
     try { await load(); } catch { return this.fail('The connection part of the game did not load. Check your internet and try again.'); } if (!this.gone) this.meet();
@@ -65,7 +71,7 @@ export class Room {
     conn.on('data', m => { if (m && typeof m === 'object') { l.heard = now(); this.host ? this.hear(l, m) : this.obey(l, m); } }); conn.on('close', () => this.drop(l)); conn.on('error', () => this.drop(l));
     this.links.set(conn, l);
   }
-  card(m, seat) { return { name: tidy(m.name) || `Player ${seat + 1}`, paint: Number.isInteger(m.paint) && m.paint >= 0 && m.paint < 6 ? m.paint : 0 }; }
+  card(m, seat) { const one = (x, n) => Number.isInteger(x) && x >= 0 && x < n ? x : 0; return { name: tidy(m.name) || `Player ${seat + 1}`, paint: one(m.paint, this.paints), car: one(m.car, this.cars) }; }
   // What guests may ask of the host. The seat always comes from the connection, never from the message.
   hear(l, m) {
     if (m.k === 'ping') return this.send(l, { k: 'pong', a: m.a, b: now() });

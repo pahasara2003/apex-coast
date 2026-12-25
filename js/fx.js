@@ -1,28 +1,37 @@
 // Post-processing (motion blur, bloom, film response), particles and skid marks.
 import * as THREE from '../vendor/three.module.min.js';
 import { U, AIR } from './light.js';
+import { smooth, clamp, lerp } from './track.js';
+import { MARKS } from './hud.js';
 const { WebGLRenderTarget: RT, ShaderMaterial, Vector2, Matrix4 } = THREE;
 const VS = 'varying vec2 v; void main(){ v=uv; gl_Position=vec4(position.xy,0.,1.); }';
 
 const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, internalFormat: 'R11F_G11F_B10F' };   // half the bandwidth of RGBA16F, which is what laptops run out of
 // Panels of frosted glass behind the interface: each bends and blurs the finished picture, so no CSS blur has to run over the canvas.
 // Any element with data-glass gets one; its value is the corner radius in em, or "dial" and "force" for the two round instruments.
+// The first places belong to the name tags of the other cars, which follow them without touching the page.
+const TAGS = 5, PLAIN = '"Apex Sans",system-ui,sans-serif';
 export class Glass {
-  constructor(max = 14) {
-    const g = this.g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); this.a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); this.b = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('box', this.a); g.setAttribute('kind', this.b); g.instanceCount = 0;
-    this.u = { t: { value: null }, R: { value: new Vector2(1, 1) }, px: { value: new Vector2 }, dial: { value: new THREE.Vector4 }, g: { value: new Vector2 }, on: { value: 0 } };
+  constructor(max = 14 + TAGS) {
+    const g = this.g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); this.a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); this.b = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('box', this.a); g.setAttribute('kind', this.b); this.c = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('tag', this.c); g.instanceCount = 0;
+    this.tag = Array.from({ length: TAGS }, (_, i) => ({ i: i + 1, a: 0, p: 0, z: 0, w: 0, wait: 0, stuck: 0, held: 0 })); this.row = []; this.cars = []; this.ink = document.createElement('canvas'); this.names = Object.assign(new THREE.CanvasTexture(this.ink), { generateMipmaps: false, minFilter: THREE.LinearFilter, premultiplyAlpha: true }); this.em = 0; this.clear = []; document.fonts.ready.then(() => this.sig = '');
+    this.u = { t: { value: null }, R: { value: new Vector2(1, 1) }, px: { value: new Vector2 }, dial: { value: new THREE.Vector4 }, g: { value: new Vector2 }, on: { value: 0 }, tx: { value: this.names }, ts: { value: new THREE.Vector3 }, see: { value: null } };
     const m = new THREE.Mesh(g, new ShaderMaterial({ uniforms: this.u, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
-      vertexShader: 'attribute vec4 box,kind; varying vec2 p; varying vec4 k; varying vec2 h; uniform vec2 R; void main(){ k=kind; h=box.zw; p=position.xy*(h+k.y*1.6); gl_Position=vec4((box.xy+p)/R*2.-1.,0.,1.); }',
-      fragmentShader: `varying vec2 p,h; varying vec4 k; uniform sampler2D t; uniform vec2 R,px,g; uniform vec4 dial; uniform float on;
+      vertexShader: 'attribute vec4 box,kind,tag; varying vec2 p; varying vec4 k,g4; varying vec2 h; uniform vec2 R; uniform sampler2D see; void main(){ k=kind; g4=tag; h=box.zw; p=position.xy*(h+k.y*1.6); if(k.z>2.5){ k.w*=smoothstep(.15,.65,texelFetch(see,ivec2(int(tag.x+.5),0),0).r); if(position.y<0.) p.y-=tag.y; p.x=position.x<0.?min(p.x,tag.w-k.y):max(p.x,tag.w+k.y); if(k.w<.004){ gl_Position=vec4(2.,2.,2.,1.); return; } } gl_Position=vec4((box.xy+p)/R*2.-1.,0.,1.); }',
+      fragmentShader: `varying vec2 p,h; varying vec4 k,g4; uniform sampler2D t,tx; uniform vec3 ts; uniform vec2 R,px,g; uniform vec4 dial; uniform float on;
         const float O=.7854,SW=4.7124; vec2 at(float a,float r){ return vec2(-sin(a),-cos(a))*r; }                      // angles run clockwise from the bottom
         float arc(float th,float a0,float a1,float r,float w){ float d=th>a0&&th<a1?abs(length(p)-r):min(length(p-at(a0,r)),length(p-at(a1,r))); return clamp(w-d+.5,0.,1.); }
+        vec4 ink(vec2 o){ return texture2D(tx,vec2((8.+(p.x+o.x+h.x)*ts.z/k.y)*ts.x,1.-((g4.x*2.+1.)*ts.z-(p.y+o.y)*ts.z/k.y)*ts.y)); }
         void main(){ float em=k.y; vec2 q=abs(p)-h+k.x; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-k.x,cov=clamp(.5-sd,0.,1.),sh=.26*exp(-max(sd,0.)/(em*.5))*smoothstep(em*1.6,0.,sd);
+          if(cov<=0.&&k.z>2.5){ vec2 A=vec2(g4.z,-h.y),B=vec2(g4.w,-h.y-g4.y),D=A-B,q=p-B; float L=length(D); D/=L; float y=dot(q,D),x=abs(q.x*D.y-q.y*D.x),w=min(max((x-.7*y)*.82,y-em*.6),max(x-em*.06,max(em*.3-y,y-L-em))),s=clamp(.5-w,0.,1.);                    // a tag's pointer: an arrowhead, on a stem that leans when the panel stands aside
+            gl_FragColor=vec4(texture2D(tx,vec2(4.*ts.x,1.-(g4.x*2.+1.)*ts.z*ts.y)).rgb*s,s+(1.-s)*max(sh,.42*exp(-max(w,0.)/(em*.16))*step(p.y,-h.y)*smoothstep(em*.7,0.,w)))*k.w; return; }
           if(cov<=0.){ gl_FragColor=vec4(0.,0.,0.,sh*k.w); return; }
           vec2 n=q.x>0.&&q.y>0.?normalize(q)*sign(p):q.x>q.y?vec2(sign(p.x),0.):vec2(0.,sign(p.y)); float d=-sd,b=clamp(1.-d/(em*.85),0.,1.); b*=b;
           vec2 uv=(gl_FragCoord.xy-n*b*em*2.2)/R; vec3 c=(texture2D(t,uv+px*vec2(.5,.5)).rgb+texture2D(t,uv+px*vec2(-.5,.5)).rgb+texture2D(t,uv+px*vec2(.5,-.5)).rgb+texture2D(t,uv-px*vec2(.5,.5)).rgb)*.25;
           float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,1.4),0.)*mix(.62,.33,smoothstep(.05,.85,l))+vec3(.014,.018,.026)+.045*smoothstep(-h.y,h.y,p.y);
           float f=dot(n,normalize(vec2(-.5,1.)));  c+=smoothstep(em*.11,0.,d)*(.07+.40*max(f,0.)*max(f,0.)+.13*max(-f,0.));
-          if(k.z>.5){ float r=h.x,s=length(p),th=mod(-atan(p.x,-p.y)+6.28319,6.28319),x=(th-O)/SW,w=r*.030;
+          if(k.z>2.5){ vec4 w=(ink(vec2(.125,.375))+ink(vec2(-.375,.125))+ink(vec2(-.125,-.375))+ink(vec2(.375,-.125)))*.25; c=c*(1.-w.a)+w.rgb; }
+          else if(k.z>.5){ float r=h.x,s=length(p),th=mod(-atan(p.x,-p.y)+6.28319,6.28319),x=(th-O)/SW,w=r*.030;
             if(k.z<1.5){                                                                                         // revs outside, nitro inside, brake and throttle in the gap below
               float red=step(.885,x); vec3 rv=dial.x>.93?vec3(1.,.23,.16):vec3(1.); c=mix(c,mix(vec3(1.),vec3(1.,.23,.16),red),arc(th,O,O+SW,r*.90,w)*mix(.16,.55,red)); c=mix(c,rv,arc(th,O,O+max(.001,SW*dial.x),r*.90,w));
               float tk=abs(fract(x*9.+.5)-.5)/9.*SW*s; c=mix(c,vec3(1.),.55*clamp(em*.05-tk+.5,0.,1.)*step(-.002,x)*step(x,1.002)*step(r*.80,s)*step(s,r*.845));
@@ -30,13 +39,87 @@ export class Glass {
               float u=th>3.14159?th-6.28319:th; c=mix(c,vec3(1.),.16*(arc(u,.09,O-.14,r*.90,w)+arc(u,.14-O,-.09,r*.90,w))); c=mix(c,vec3(1.,.30,.24),arc(u,.09,.09+(O-.23)*dial.z,r*.90,w)*step(.02,dial.z)); c=mix(c,vec3(.24,.86,.47),arc(u,-.09-(O-.23)*dial.y,-.09,r*.90,w)*step(.02,dial.y));
             } else { float ln=min(abs(p.x),abs(p.y)); c=mix(c,vec3(1.),.16*(clamp(1.-ln,0.,1.)*step(s,r*.80)+clamp(1.-abs(s-r*.40),0.,1.)+clamp(1.-abs(s-r*.80),0.,1.))); c=mix(c,vec3(1.),clamp(r*.115-length(p-g*r*.40)+.5,0.,1.)); } }
           c+=(fract(52.98292*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5)/200.; float a=cov+(1.-cov)*sh; gl_FragColor=vec4(c*cov,a)*k.w; }` })); m.frustumCulled = false;
-    this.scene = new THREE.Scene(); this.scene.add(m); this.max = max; this.el = [...document.querySelectorAll('[data-glass]')]; const o = new ResizeObserver(() => this.stale = true); for (const e of this.el) o.observe(e); new MutationObserver(() => this.stale = true).observe(document.body, { attributes: true, attributeFilter: ['hidden'], subtree: true }); this.stale = true;
+    this.scene = new THREE.Scene(); this.scene.add(m); this.max = max; this.el = [...document.querySelectorAll('[data-glass]')]; const o = new ResizeObserver(() => this.stale = true); for (const e of this.el) o.observe(e); new MutationObserver(l => { if (l.some(m => (m.oldValue === null) === m.target.hidden)) this.stale = true; }).observe(document.body, { attributes: true, attributeOldValue: true, attributeFilter: ['hidden'], subtree: true }); this.stale = true;                       // hiding what is hidden already also counts as a mutation, and the race does that every frame
   }
   layout(W, H) {                                                                                               // reads the page only after something changed size or was shown
-    this.stale = false; const s = W / innerWidth; let n = 0; for (const e of this.el) { const r = e.getBoundingClientRect(); if (r.width < 4 || n === this.max) continue; const em = parseFloat(getComputedStyle(e).fontSize) * s, k = e.dataset.glass, round = k === 'dial' ? 1 : k === 'force' ? 2 : 0; this.a.setXYZW(n, (r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s); this.b.setXYZW(n++, round ? r.width / 2 * s : Math.min(parseFloat(k) * em, r.height / 2 * s), em, round, 1); }
+    this.stale = false; const s = W / innerWidth; let n = TAGS; this.em = parseFloat(getComputedStyle(document.body).fontSize) * s; this.clear = [document.getElementById('map'), ...this.el].map(e => e.getBoundingClientRect()).filter(r => r.width >= 4).map(r => [(r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s]); for (const e of this.el) { const r = e.getBoundingClientRect(); if (r.width < 4 || n === this.max) continue; const em = parseFloat(getComputedStyle(e).fontSize) * s, k = e.dataset.glass, round = k === 'dial' ? 1 : k === 'force' ? 2 : 0; this.a.setXYZW(n, (r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s); this.b.setXYZW(n++, round ? r.width / 2 * s : Math.min(parseFloat(k) * em, r.height / 2 * s), em, round, 1); }
     this.g.instanceCount = n; this.a.needsUpdate = this.b.needsUpdate = true; this.u.R.value.set(W, H);
   }
+  // Emblem and name of every car, one row each, at twice the size they are shown; the first eight pixels of a row hold the driver's colour for the pointer
+  write(info) {
+    const e = Math.ceil(this.em * 2.5), c = this.ink, x = c.getContext('2d'), font = `700 expanded ${e}px ${PLAIN}`; c.width = 8 + e * 17; c.height = e * 2 * info.length; x.font = font; x.fillStyle = '#fff';
+    info.forEach((d, i) => { const y = (i * 2 + 1) * e, w = Math.min(x.measureText(d.name).width, e * 14); x.fillStyle = d.tone; x.fillRect(0, y - e, 8, e * 2); x.save(); x.translate(8 + e * .55, y - e * .5); x.scale(e / 16, e / 16); x.fill(new Path2D(MARKS[d.seat]), 'evenodd'); x.restore(); x.fillStyle = '#fff'; x.fillText(d.name, 8 + e * 1.95, y + e * .35, e * 14); const t = this.tag.find(t => t.i === i); if (t) t.w = w / e + 2.6; });
+    this.names.dispose(); this.names.needsUpdate = true; this.u.ts.value.set(1 / c.width, 1 / c.height, e);
+  }
+  // Puts a tag above every other car. Alone it stays close to its car. In a pack the panels stand side by side like a fan, left to right in the order of the cars, each with a line down to its own; where the row is too wide the two outer ones stand one step lower.
+  tags(cars, info, cam, dt, on) {
+    const { a, b, c, tag, u } = this, { x: W, y: H } = u.R.value; this.busy = on && this.em > 0; if (!this.busy) { for (const t of tag) { t.a = t.p = t.wait = 0; t.out = false; } this.row = []; for (let k = 0; k < TAGS; k++) b.setW(k, 0); b.needsUpdate = true; return; }
+    const sig = this.em + info.map(d => d.name + d.tone + d.seat).join('\n'); if (sig !== this.sig) { this.sig = sig; this.write(info); }
+    cam.updateMatrixWorld(); for (const t of tag) t.z = cars[t.i].p.distanceTo(cam.position); for (let k = 1; k < TAGS; k++) if (tag[k - 1].z > tag[k].z + 2) [tag[k - 1], tag[k]] = [tag[k], tag[k - 1]];                       // two metres of play, so cars side by side do not trade ranks all the time
+    const px = H / 2 * cam.projectionMatrix.elements[5], put = v => { v.applyMatrix4(cam.matrixWorldInverse); const deep = -v.z; v.applyMatrix4(cam.projectionMatrix); return [(v.x + 1) / 2 * W, (v.y + 1) / 2 * H, deep]; };
+    this.cars = cars.map(o => { const r = [1e9, -1e9, 1e9, -1e9]; for (let n = 0; n < 8; n++) { const [x, y, z] = put(at.set(n & 1 ? .95 : -.95, n & 2 ? .82 : -.42, n & 4 ? 2.3 : -2.3).applyQuaternion(o.q).add(o.p)); if (z < .4) return null; r[0] = Math.min(r[0], x); r[1] = Math.max(r[1], x); r[2] = Math.min(r[2], y); r[3] = Math.max(r[3], y); } return r; });      // the bodywork on the screen: no panel may cover it
+    let sx = 0, sy = 0, n = 0; for (const t of tag) {
+      const [X, Y, deep] = put(at.copy(cars[t.i].p).setY(cars[t.i].p.y + 1.06)); t.want = smooth(160, 120, t.z) * smooth(2.5, 4.5, deep) * (deep > .5 && X > 0 && X < W ? 1 : 0); if (this.row.includes(t) && t.want) { sx += X - t.X; sy += Y - t.Y; n++; }
+      const e = t.e = this.em * lerp(1.25, .92, smooth(8, 110, t.z)); t.X = X; t.Y = Y; t.hw = t.w * e / 2; t.hh = e; t.lean = Math.max(.95 * px / Math.max(deep, .5), e * .8);
+    }
+    if (n && Math.hypot(sx, sy) / n > this.em * 6) { this.row = []; n = 0; for (const t of tag) { t.a = t.p = t.wait = 0; t.out = false; } }                                                     // another camera or a respawn: start afresh
+    // Who stands in the row. To change its place a tag fades out first, so panels and lines never pass through each other; one that has just moved waits until the cars have sorted themselves out.
+    let row = this.row; for (const t of tag) {
+      t.wait -= dt; t.held += dt; if (!t.want || t.out && t.a <= 0) { if (t.out) t.wait = Math.max(t.wait, t.held < 3 ? 1.2 : .1); row = row.filter(q => q !== t); t.a = t.p = 0; t.out = false; }
+      else if (!row.includes(t) && t.wait <= 0) { row = this.best(row, t, W, H); t.a = t.p = t.stuck = 0; t.fresh = true; t.held = this.row.length ? 0 : 3; t.gx = t.gy = null; }
+      if (row.includes(t)) t.p = Math.min(1, t.p + dt * 5);
+    } this.row = row;
+    while (row.length && !this.fan(row, W, H)) { const t = tag.findLast(t => row.includes(t)); t.out = true; t.wait = 1.5; t.a = Math.max(0, t.a - dt * 10); row = row.filter(q => q !== t); }                                                       // no room for all: the farthest goes without
+    const goal = row.map(t => this.at(t, .12)); for (let i = 0; i < goal.length; i++) for (let j = i + 1; j < goal.length; j++) if (clash(goal[i], goal[j])) { const t = tag.findLast(t => t === row[i] || t === row[j]); t.out = true; }                       // two cars have changed sides: the farther one's tag moves over
+    const pull = Math.exp(-dt * 11), glide = (t, k, to) => { const d = t[k] - to, v = (t['v' + k] + 11 * d) * dt; t['v' + k] = (t['v' + k] - 11 * v) * pull; t[k] = to + (d + v) * pull; }, shown = []; for (const t of tag) {
+      const slot = t.i - 1; if (!this.row.includes(t)) { b.setW(slot, 0); continue; } const { e, hw: w, hh: h } = t; if (t.fresh) { t.fresh = false; t.x = t.gx ?? t.X; t.y = t.gy ?? t.Y; t.vx = t.vy = 0; } else { t.x += n ? sx / n : 0; t.y += n ? sy / n : 0; if (row.includes(t)) { glide(t, 'x', t.gx); glide(t, 'y', t.gy); } }      // moves with the picture and glides to its place at the same pace as the others, which keeps them apart
+      t.y = Math.max(t.y, t.Y + e * .6 + h); t.tip = clamp(t.x, t.X - t.lean, t.X + t.lean); t.sx = clamp(t.tip, t.x - w + e * .7, t.x + w - e * .7); t.sy = t.y - h;
+      let room = Math.min(smooth(0, e * .5, Math.min(t.x - w, W - t.x - w)), smooth(0, e * .5, H - t.y - h)), hit = false; for (const [cx, cy, cw, ch] of this.clear) room = Math.min(room, smooth(0, e * .5, Math.max(Math.abs(t.x - cx) - cw - w, Math.abs(t.y - cy) - ch - h)));      // gone before it would slide under the race display
+      for (const r of this.cars) if (r) room = Math.min(room, smooth(-e * .5, 0, Math.max(r[0] - t.x - w, t.x - w - r[1], r[2] - t.y - h, t.y - h - r[3])));
+      for (const q of shown) { const m = Math.max(e, q.e), gap = Math.max(Math.abs(t.x - q.x) - w - q.hw, Math.abs(t.y - q.y) - h - q.hh); room = Math.min(room, smooth(m, m * 1.15, gap)); if (clash(t, q)) hit = true; }
+      t.stuck = hit || room < .1 ? t.stuck + dt : 0; if (t.stuck > 1.3) { t.out = true; t.wait = .4; } t.a = clamp(hit || t.out || !row.includes(t) ? 0 : t.want * room * smooth(0, 1, t.p), t.a - dt * 14, t.a + dt * 5); t.a = Math.min(t.a, room); if (t.a > 0) shown.push(t);
+      a.setXYZW(slot, t.x, t.y, w, h); b.setXYZW(slot, e * .35, e, 3, t.a); c.setXYZW(slot, t.i, t.sy - t.Y, t.sx - t.x, t.tip - t.x);
+    } a.needsUpdate = b.needsUpdate = c.needsUpdate = true;
+  }
+  // A tag as it will stand; early: how far, in letters, the tip leans back to its car's middle, so a change of sides is noticed just before two lines touch
+  at(t, early) { const lean = Math.max(0, t.lean - early * t.e), tip = clamp(t.nx, t.X - lean, t.X + lean); return { ...t, x: t.nx, y: t.ny, tip, sx: clamp(tip, t.nx - t.hw + t.e * .7, t.nx + t.hw - t.e * .7), sy: t.ny - t.hh }; }
+  // The row with t added where no lines cross and the panels stay nearest to their cars
+  best(row, t, W, H) {
+    const two = this.two; let least = 1e9, out = null;
+    for (let k = 0; k <= row.length; k++) {
+      const l = row.toSpliced(k, 0, t), gx = l.map(q => [q.gx, q.gy]), fits = this.fan(l, W, H); let sum = fits ? 0 : 1e6; const at = l.map(q => this.at(q, .5));
+      at.forEach((q, i) => { sum += Math.abs(q.x - q.X); for (const r of at.slice(i + 1)) if (clash(q, r)) sum += 1e4; }); l.forEach((q, i) => { [q.gx, q.gy] = gx[i]; }); this.two = two; if (sum < least) { least = sum; out = l; }
+    } return out;
+  }
+  // Works out where the panels of a row belong (gx, gy). False if there is no room for them.
+  fan(row, W, H) {
+    const g = Math.max(...row.map(t => t.e)) * 1.3, n = row.length, all = t => t.gy ?? t.Y + t.e * 2.5;
+    const side = t => { let lo = g * .5, hi = W - g * .5; for (const [cx, cy, cw, ch] of this.clear) if (Math.abs(all(t) - cy) < t.hh + ch + t.e * .6) { if (cx + cw < W * .45) lo = Math.max(lo, cx + cw + t.e * .6); else if (cx - cw > W * .55) hi = Math.min(hi, cx - cw - t.e * .6); } return [lo + t.hw, hi - t.hw]; };      // free between the panels of the race display at this height
+    // Side by side, each as near to its car as the others allow; near cars give way least
+    const line = (list, slack) => {
+      const off = [0]; for (let i = 1; i < list.length; i++) off[i] = off[i - 1] + (list[i - 1].hw + list[i].hw + g); const lim = list.map(side), lo = [], hi = []; list.forEach((t, i) => { lo[i] = Math.max(i ? lo[i - 1] : -1e9, lim[i][0] - off[i]); }); for (let i = list.length - 1; i >= 0; i--) hi[i] = Math.min(i < list.length - 1 ? hi[i + 1] : 1e9, lim[i][1] - off[i]);
+      if (list.some((t, i) => lo[i] > hi[i] - slack)) return false; const heap = []; list.forEach((t, i) => { let s = { v: t.X - off[i], w: 1 / (20 + t.z), n: 1 }; while (heap.length && heap.at(-1).v > s.v) { const q = heap.pop(); s = { v: (q.v * q.w + s.v * s.w) / (q.w + s.w), w: q.w + s.w, n: q.n + s.n }; } heap.push(s); });
+      let i = 0; for (const s of heap) for (let j = 0; j < s.n; j++, i++) list[i].nx = clamp(s.v, lo[i], hi[i]) + off[i]; return true;
+    };
+    const lay = t => { const tip = clamp(t.nx, t.X - t.lean, t.X + t.lean), sx = clamp(tip, t.nx - t.hw + t.e * .7, t.nx + t.hw - t.e * .7); return [Math.min(tip, sx), Math.max(tip, sx)]; };
+    // Over every car the panel would cover, and high enough for a slanting line; neighbours stand level
+    const rise = list => {
+      for (const t of list) { const own = t.Y + t.e * .6 + t.hh, [l, r] = lay(t); t.ny = own; for (const q of this.cars) if (q && q[3] > own - t.hh * 2 - t.e * .6) t.ny = Math.max(t.ny, own + Math.max(0, q[3] + t.e * .5 + t.hh - own) * smooth(t.e * 1.5, 0, Math.max(q[0] - t.nx - t.hw, t.nx - t.hw - q[1]))); t.ny += t.e * 2 * smooth(0, t.e * 3, r - l); }
+      for (const d of [1, -1]) for (let i = d > 0 ? 1 : list.length - 2; i >= 0 && i < list.length; i += d) { const t = list[i], q = list[i - d]; t.ny = Math.max(t.ny, lerp(t.ny, q.ny, smooth(g * 3, g * 1.05, Math.abs(t.nx - q.nx) - t.hw - q.hw))); }
+    };
+    const one = line(row, this.two ? g * 2 : 0); if (one) { this.two = false; rise(row); }
+    else {
+      if (n < 2) return false; const near = row[0].z < row.at(-1).z, L = n > 2 || near ? row[0] : null, R = n > 2 || !near ? row.at(-1) : null, top = row.filter(t => t !== L && t !== R), low = [L, R].filter(Boolean); this.two = true; if (!line(top, 0)) return false;
+      if (L) { L.nx = Math.max(side(L)[0], Math.min(L.X, lay(top[0])[0] - g - L.hw)); if (L.nx + L.hw > lay(top[0])[0] - g * .8) return false; } if (R) { R.nx = Math.min(side(R)[1], Math.max(R.X, lay(top.at(-1))[1] + g + R.hw)); if (R.nx - R.hw < lay(top.at(-1))[1] + g * .8) return false; }
+      rise(low); rise(top); for (const t of top) for (const q of low) t.ny = Math.max(t.ny, lerp(t.ny, q.ny + q.hh + g + t.hh, smooth(g * 3, g, Math.abs(t.nx - q.nx) - t.hw - q.hw))); for (const t of top) t.ny = Math.max(...top.map(q => q.ny));
+    }
+    for (const t of row) { t.gx = t.nx; t.gy = t.ny; } return true;
+  }
 }
+// Do two pointer lines cross, and does the line of one tag run through the panel of another
+const turn = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), cross = (ax, ay, bx, by, cx, cy, dx, dy) => turn(ax, ay, bx, by, cx, cy) * turn(ax, ay, bx, by, dx, dy) < 0 && turn(cx, cy, dx, dy, ax, ay) * turn(cx, cy, dx, dy, bx, by) < 0;
+const through = (t, q) => { const x = q.hw + q.e * .15, y = q.hh + q.e * .15; return Math.max(t.sy, t.Y) > q.y - y && Math.min(t.sy, t.Y) < q.y + y && (cross(t.sx, t.sy, t.tip, t.Y, q.x - x, q.y - y, q.x + x, q.y + y) || cross(t.sx, t.sy, t.tip, t.Y, q.x - x, q.y + y, q.x + x, q.y - y)); };
+const clash = (t, q) => cross(t.sx, t.sy, t.tip, t.Y, q.sx, q.sy, q.tip, q.Y) || through(t, q) || through(q, t);
 
 // Lamps and rear lights are bars thinner than a pixel from a few dozen metres on, and would blink. So each is also drawn here as a bar that keeps its direction but never gets thinner than two pixels, only fainter.
 export class Bars {
@@ -67,6 +150,8 @@ export class Shafts {
   }
 }
 
+const at = new THREE.Vector3;
+
 export class Post {
   constructor(renderer, cars) {
     this.r = renderer; this.scene = new THREE.Scene(); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.quad.frustumCulled = false; this.scene.add(this.quad);
@@ -83,7 +168,7 @@ export class Post {
     this.prev = new Matrix4; this.vp = new Matrix4; this.n = cars; this.last = Array.from({ length: cars }, () => new Matrix4); const mats = () => ({ value: Array.from({ length: cars }, () => new Matrix4) });
     // Where the thing seen at p was one frame ago: a car moved with its own body, everything else stood still
     const WAS = `uniform mat4 inv,prev,ci[${cars}],cm[${cars}]; uniform vec3 cc[${cars}]; uniform vec4 cg[${cars}]; 
-      vec3 was(vec3 p,float d){ vec3 q=p; if(d<1.) for(int i=0;i<${cars};i++){ vec3 e=p-cc[i]; if(dot(e,e)<7.5){ vec3 l=(ci[i]*vec4(p,1.)).xyz; vec2 k=(l.xz+vec2(.98,1.244))/vec2(1.96,2.8); vec4 g=cg[i]; if(abs(l.x)<1.16&&l.y>mix(mix(g.w,g.z,k.x),mix(g.y,g.x,k.x),k.y)+.06&&l.y<1.2&&abs(l.z)<2.45) q=(cm[i]*vec4(p,1.)).xyz; } } return q; }`;
+      vec3 was(vec3 p,float d){ vec3 q=p; if(d<1.) for(int i=0;i<${cars};i++){ vec3 e=p-cc[i]; if(dot(e,e)<9.6){ vec3 l=(ci[i]*vec4(p,1.)).xyz; vec2 k=(l.xz+vec2(.98,1.244))/vec2(1.96,2.8); vec4 g=cg[i]; if(abs(l.x)<1.16&&l.y>mix(mix(g.w,g.z,k.x),mix(g.y,g.x,k.x),k.y)+.06&&l.y<1.2&&abs(l.z)<2.75) q=(cm[i]*vec4(p,1.)).xyz; } } return q; }`;
     // Each frame is drawn shifted by a part of a pixel and averaged with the earlier ones, every point followed to where it was. Leaves and rails thinner than a pixel then keep an even tone instead of switching on and off.
     this.calm = mk(`varying vec2 v; uniform sampler2D t,h,z; uniform vec2 px,jit; uniform float keep; ${WAS}
       vec3 enc(vec3 c){ c/=1.+max(c.r,max(c.g,c.b)); return vec3(dot(c,vec3(.25,.5,.25)),(c.r-c.b)*.5,dot(c,vec3(-.25,.5,-.25))); }
@@ -116,6 +201,12 @@ export class Post {
         c=mix(12.92*c,1.055*pow(max(c,vec3(.0031308)),vec3(1./2.4))-.055,step(.0031308,c)); gl_FragColor=vec4(c+(n-.5)/255.,max(B,smoothstep(1.,5.,m*res.y))); }`,
       { t: { value: this.main.texture }, b: { value: this.mips[0].texture }, z: { value: this.main.depthTexture }, inv: { value: new Matrix4 }, prev: { value: this.prev }, ci: mats(), cm: mats(), cc: { value: Array.from({ length: cars }, () => new THREE.Vector3) }, cg: { value: Array.from({ length: cars }, () => new THREE.Vector4) }, res: { value: new Vector2 }, shut: { value: 0 }, lens: { value: 0 }, eye: { value: new THREE.Vector3 }, uLP: U.uLP, uLD: U.uLD, uLI: U.uLI, gain: { value: new THREE.Vector3(1.3, 1.34, 1.44) } });
     for (const k of ['inv', 'prev', 'ci', 'cm', 'cc', 'cg']) this.calm.uniforms[k] = this.fin.uniforms[k];
+    // How much each car can be seen, one pixel per car, for the name tags: fifteen points on it against the depth picture. Hidden behind another car still counts as seen. It takes most of a second to fade, so a passing tree goes unnoticed.
+    this.look = mk(`uniform mat4 vp,inv; uniform vec3 eye,cc[${cars}]; uniform sampler2D z,o; uniform float dt; void main(){ int i=int(gl_FragCoord.x); vec3 c=cc[i],r=normalize(cross(c-eye,vec3(0.,1.,0.))); float n=0.,s=0.,was=texelFetch(o,ivec2(i,0),0).r;
+      for(int x=-2;x<=2;x++) for(int y=0;y<=2;y++){ vec3 p=c+r*float(x)*.4+vec3(0.,float(y)*.3,0.); vec4 q=vp*vec4(p,1.); vec2 u=q.xy/q.w*.5+.5; if(q.w<.5||u!=clamp(u,vec2(0.),vec2(1.))) continue; n++;
+        float d=texture2D(z,u).r; vec4 w=inv*vec4(u*2.-1.,d*2.-1.,1.); w.xyz/=w.w; bool free=d>=1.||distance(w.xyz,eye)>distance(p,eye)-3.; for(int j=0;j<${cars};j++) free=free||distance(w.xyz,cc[j])<2.7; if(free) s++; }
+      gl_FragColor=vec4(n>0.?clamp(was+(s>n*.12?dt/.25:-dt/.9),0.,1.):was); }`, { vp: { value: this.vp }, inv: this.fin.uniforms.inv, eye: this.fin.uniforms.eye, cc: this.fin.uniforms.cc, z: this.fin.uniforms.z, o: { value: null }, dt: { value: 0 } });
+    this.seen = [0, 1].map(() => new RT(cars, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false }));
     this.past = [0, 1].map(() => new RT(4, 4, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false })); this.tick = 0;
   }
   gain(v) { this.fin.uniforms.gain.value.copy(v); }
@@ -131,7 +222,7 @@ export class Post {
     let src = now; down.uniforms.first.value = 1; for (const m of mips) { down.uniforms.t.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); this.pass(down, m); down.uniforms.first.value = 0; src = m; }
     for (let i = mips.length - 1; i > 0; i--) { upM.uniforms.t.value = mips[i].texture; upM.uniforms.px.value.set(1 / mips[i].width, 1 / mips[i].height); this.pass(upM, mips[i - 1], false); }
     u.shut.value = blur ? Math.min(1, .55 / 60 / Math.max(dt, .004)) : 0; this.pass(fin, this.flat); this.pass(this.up, null);
-    const G = this.glass; if (G) { const C = r.domElement; if (G.stale) G.layout(C.width, C.height); if (G.g.instanceCount) { let s = this.flat; this.soft.forEach((m, i) => { const f = this.frost.uniforms; f.t.value = s.texture; f.px.value.set((i ? 1.5 : 2) / s.width, (i ? 1.5 : 2) / s.height); this.pass(this.frost, m); s = m; }); G.u.t.value = s.texture; G.u.px.value.set(1 / s.width, 1 / s.height); r.setRenderTarget(null); r.autoClear = false; r.render(G.scene, this.cam); r.autoClear = true; } }
+    const G = this.glass; if (G) { if (G.busy) { const [to, old] = this.seen; this.seen.reverse(); this.look.uniforms.o.value = old.texture; this.look.uniforms.dt.value = dt; this.pass(this.look, to); G.u.see.value = to.texture; } const C = r.domElement; if (G.stale) G.layout(C.width, C.height); if (G.g.instanceCount) { let s = this.flat; this.soft.forEach((m, i) => { const f = this.frost.uniforms; f.t.value = s.texture; f.px.value.set((i ? 1.5 : 2) / s.width, (i ? 1.5 : 2) / s.height); this.pass(this.frost, m); s = m; }); G.u.t.value = s.texture; G.u.px.value.set(1 / s.width, 1 / s.height); r.setRenderTarget(null); r.autoClear = false; r.render(G.scene, this.cam); r.autoClear = true; } }
     this.prev.copy(this.vp); roots.forEach((o, i) => this.last[i].copy(o.matrixWorld));
   }
 }

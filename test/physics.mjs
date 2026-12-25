@@ -1,8 +1,8 @@
 // node test/physics.mjs : the car must behave like a car
-import assert from 'node:assert/strict';
+import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { buildTrack, HW, EDGE } from '../js/track.js';
 const WALL = HW + EDGE;
-import { Car, Driver, collide, keySteer, H } from '../js/physics.js';
+import { Car, Driver, collide, keySteer, shapeOf, AXLES, H } from '../js/physics.js';
 const T = buildTrack(), only = process.argv[2], ok = (n, f) => { if (only && !n.includes(only)) return; console.log('ok  ', n, '->', f() ?? ''); };
 const run = (c, s, f) => { for (let t = 0; t < s; t += H) { f?.(t); c.step(); assert(Number.isFinite(c.p.x + c.v.x + c.w.x + c.q.x), 'NaN'); } };
 const hold = c => { const k = c.idx; c.in.steer = 0; };
@@ -54,4 +54,13 @@ ok('the bodywork stays on the road side of every barrier', () => {
   for (const s of [700, 1200, 2720, 4200, 6100, 8300]) for (const e of [-1, 1]) for (const [turn, v] of [[.12, 60], [.5, 45], [.9, 35], [1.5, 22]]) { const c = new Car(T); c.reset(s, e * (T.halfAt(s) - 1), v); const q = c.q.clone().setFromAxisAngle(P.clone().set(0, 1, 0), -e * turn); c.q.premultiply(q); c.v.applyQuaternion(q); c.in.gas = 1;
     run(c, 1.2, t => { if (t) for (const [x, z] of body) for (const k of [-1, 1]) { P.set(x * k, 0, z).applyQuaternion(c.q).add(c.p); T.ground(P.x, P.z, c.idx, g); worst = Math.max(worst, Math.abs(g.d) - g.w - EDGE); } }); }
   assert(worst < .04, `${(worst * 100).toFixed(1)} cm into the wall`); return `deepest ${(worst * 100).toFixed(1)} cm`;
+});
+// The light bodies as the game loads them: x y z in metres from the middle between the axles
+const dir = new URL('../assets/cars/', import.meta.url), points = id => { const b = fs.readFileSync(new URL(id + '_lo.glb', dir)), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), node = j.nodes.find(q => q.name === 'body_lo'); return j.meshes[node.mesh].primitives.map(p => { const a = j.accessors[p.attributes.POSITION], v = j.bufferViews[a.bufferView], out = []; assert.equal(a.componentType, 5122); for (let i = 0; i < a.count; i++) for (let k = 0; k < 3; k++) out.push(b.readInt16LE(28 + n + v.byteOffset + (a.byteOffset || 0) + i * v.byteStride + k * 2) / 32767 * node.scale[k] + node.translation[k]); return out; }); };
+for (const k of JSON.parse(fs.readFileSync(new URL('cars.json', dir)))) ok(`bodywork of ${k.id}`, () => {
+  const all = points(k.id), S = shapeOf(k, all), low = []; for (const p of all) for (let i = 0; i < p.length; i += 3) if (p[i + 1] < .78 && Math.abs(p[i]) < k.width / 2 + .03) low.push([p[i], p[i + 2] + AXLES]);
+  assert(Math.abs(S.half[0] * 2 - k.width) < .12, `width ${S.half[0] * 2}`); assert(Math.abs(S.half[1] * 2 - k.length) < .25, `length ${S.half[1] * 2}`); let worst = 0, spare = 0; for (let d = 0; d < 360; d += 2) { const x = Math.cos(d / 57.3), z = Math.sin(d / 57.3), far = l => l.reduce((m, [a, b]) => Math.max(m, Math.abs(a * x) + b * z), -9); worst = Math.max(worst, far(low) - far(S.side)); spare = Math.max(spare, far(S.side) - far(low)); } assert(worst < .05 && spare < .16, `${(worst * 100).toFixed(1)} cm of the body outside the outline, ${(spare * 100).toFixed(1)} cm of air inside`);
+  for (const [gap, hit] of [[.02, false], [-.02, true]]) { const a = new Car(T), b = new Car(T); a.shape = S; a.reset(400, 0, 30); b.reset(400, a.shape.half[0] + b.shape.half[0] + gap, 30); const x = b.p.clone(); collide(a, b); assert.equal(b.p.distanceTo(x) > 0, hit, 'touches where the paint is'); }
+  const c = new Car(T); c.shape = S; c.reset(T.startS, 0, 20); run(c, .5); const w = c.wheels, at = (i, j) => Math.hypot(w[i].x - w[j].x, w[i].y - w[j].y, w[i].z - w[j].z); assert(Math.abs(at(0, 1) - 2 * k.front.x) < .02 && Math.abs(at(2, 3) - 2 * k.rear.x) < .02, 'tyre marks as far apart as the tyres'); assert(Math.abs(at(0, 2) - Math.hypot(k.wheelbase, k.front.x - k.rear.x)) < .03, 'and as far as the axles');
+  return `box ${(S.half[0] * 2).toFixed(2)} x ${(S.half[1] * 2).toFixed(2)} m, outline at most ${(spare * 100).toFixed(0)} cm outside the body`;
 });

@@ -1,0 +1,17 @@
+{
+ "engine": "BMW S58B30T0, M4 Competition G82",
+ "cylinders": 6, "layout": "straight six, no bank angle", "displacement_cc": 2993,
+ "firing_order": [1, 5, 3, 6, 2, 4], "intervals": [120, 120, 120, 120, 120, 120],
+ "pipes": [[1, 2, 3], [4, 5, 6]],
+ "turbos": "two mono-scroll, cylinders 1-3 and 4-6, each with its own manifold and catalyst",
+ "idle": 730, "limit": 7200,
+ "far_pipe": 0.75, "rough": 1, "crackle": 0.7,
+ "special": "On throttle a hoarse, hollow six: the 3rd order leads, but strong 1.5, 1 and 4 (two unequal pipes) make it rasp rather than sing. Off throttle the 1.5 order takes over with short crackles. At a change a short cut and a dull burp.",
+ "facts_from": {
+  "displacement, layout, turbos per bank, exhaust flaps": "BMW training manual ST1926 (S58 Engine) and Wikipedia BMW S58",
+  "limit 7200": "Wikipedia BMW S58 and press; measured pull changes up at 6900 to 7050",
+  "idle 730": "measured only, at second 81 of MoS_8QNhmsg",
+  "firing_order": "ASSUMED for the S58: 1-5-3-6-2-4 is documented by BMW for the N55 and the usual order of its straight sixes",
+  "crackle": "ASSUMED strength", "whistle": "none: not visible in the recording"
+ }
+}

@@ -3,13 +3,26 @@ import { Vector3 as V, Quaternion } from '../vendor/three.module.min.js';
 import { clamp, lerp, smooth, EDGE } from './track.js';
 
 export const H = 1 / 240;
-const M = 1380, G = 9.81, R = .384, CG = .44, CZ = -.07, IX = 1900, IY = 2150, IZ = 620;   // mass, gravity, wheel radius, CG height, CG offset, pitch/yaw/roll inertia
+export const R = .384, CG = .44;                                                            // wheel radius, height of the centre of mass
+const M = 1380, G = 9.81, CZ = -.07, IX = 1900, IY = 2150, IZ = 620;   // mass, gravity, CG offset, pitch/yaw/roll inertia
 const WH = [[.98, 1.485], [-.98, 1.485], [.98, -1.314], [-.98, -1.314]];                  // left +x, nose +z (model space)
 const GEARS = [3.15, 2.25, 1.72, 1.38, 1.13, .94, .8], FINAL = 4.25, IDLE = 1100, REDLINE = 8600;
 const torque = r => 760 * Math.max(0, 1 - ((r - 6000) / 6400) ** 2);                      // Nm, flat-ish V8 curve
 const curve = s => Math.sin(1.42 * Math.atan(1.99 * s));                                  // grip vs normalised slip: peaks at 1, falls to ~79 % when sliding
-const HALF = [1.12, 2.2], MID = .28;                                                       // the bodywork as a box for car against car: half width, half length, and how far its middle sits ahead of the centre of mass
-const SIDE = [[1.13, -1.72], [1.13, .1], [1.13, 2.08], [.84, -1.93], [.66, 2.49]];         // its outline seen from above, for the barriers: half width, distance along
+export const AXLES = (WH[0][1] + WH[2][1]) / 2 - CZ;                                        // where the middle between the axles sits, ahead of the centre of mass
+// Every car drives the same; only its bodywork differs. half, mid: a box for car against car, and how far its middle sits ahead of the centre of mass.
+// side: the outline seen from above, for the barriers: half width, distance along. feet: from the wheel of the physics to the one you see, left and ahead.
+const SHAPE = { half: [1.12, 2.2], mid: .28, side: [[1.13, -1.72], [1.13, .1], [1.13, 2.08], [.84, -1.93], [.66, 2.49]], feet: WH.map(() => [0, 0]) };
+export function shapeOf(k, bodies) {                          // k: entry of cars.json; bodies: its points, x y z in a row, z from the middle between the axles
+  const wide = k.width / 2 + .03, cut = [[54, 1], [66, 1], [54, -1], [66, -1]].map(([d, e]) => [Math.cos(d / 57.3), Math.sin(d / 57.3) * e, -9]); let z0 = 9, z1 = -9, w = 0;       // cut: how far the body reaches towards each corner
+  for (const p of bodies) for (let i = 0; i < p.length; i += 3) {
+    if (p[i + 1] > .78) continue; const x = Math.min(wide, Math.abs(p[i])), z = p[i + 2]; z0 = Math.min(z0, z); z1 = Math.max(z1, z); w = Math.max(w, x);            // mirrors and wings are higher and do not count
+    for (const c of cut) c[2] = Math.max(c[2], x * c[0] + z * c[1]);
+  }
+  // Straight lines laid round the body; a rounded nose passes them by 4 cm at most. The flank runs at full width up to the nose corner: were the middle a little wider, a touch would turn the car into the barrier.
+  const side = [[w, AXLES]]; for (const [[a, b, far], [c, d, reach], end] of [[cut[0], cut[1], z1], [cut[2], cut[3], z0]]) side.push([w, (far - w * a) / b + AXLES], [(reach - end * d) / c, end + AXLES]);
+  return { half: [w, (z1 - z0) / 2], mid: (z0 + z1) / 2 + AXLES, side, feet: WH.map(([x, z], i) => [Math.sign(x) * k[i < 2 ? 'front' : 'rear'].x - x, AXLES + (i < 2 ? .5 : -.5) * k.wheelbase - z + CZ]) };
+}
 
 const f = new V, r = new V, u = new V, n = new V, P = new V, F = new V, TQ = new V, vp = new V, wf = new V, wr = new V, a = new V, b = new V, q = new Quaternion;
 const g = {};
@@ -18,7 +31,7 @@ export class Car {
   constructor(track, name = '') {
     this.T = track; this.name = name; this.p = new V; this.q = new Quaternion; this.v = new V; this.w = new V;
     this.wheels = WH.map(() => ({ comp: 0, comp0: 0, load: 0, spin: 0, angle: 0, slip: 0, x: 0, y: 0, z: 0, on: false, rough: false }));
-    this.in = { steer: 0, gas: 0, brake: 0, hand: false, nitro: false }; this.power = 1; this.nitro = 40; this.hits = [];
+    this.in = { steer: 0, gas: 0, brake: 0, hand: false, nitro: false }; this.power = 1; this.nitro = 40; this.hits = []; this.shape = SHAPE;
     this.reset(0, 0);
   }
   reset(s, d, speed = 0) {
@@ -99,7 +112,7 @@ export class Car {
       const stop = Math.abs(vs) * M / 4 / h * .35; Fy = clamp(Fy, -stop, stop);                                    // never push past rest, so a parked car stays still
       F.addScaledVector(wf, Fx).addScaledVector(wr, Fy);
       a.subVectors(P, this.p).addScaledVector(u, .1); TQ.add(b.copy(wf).multiplyScalar(Fx).addScaledVector(wr, Fy).cross(a).negate());   // +.1: anti-dive / roll-centre height
-      k.slip = clamp(Math.max(Math.abs(alpha) - 1.1, spun && !rev ? .7 : 0) * Math.min(1, sp / 6), 0, 3); k.x = P.x; k.y = P.y; k.z = P.z;
+      k.slip = clamp(Math.max(Math.abs(alpha) - 1.1, spun && !rev ? .7 : 0) * Math.min(1, sp / 6), 0, 3); const [sx, sz] = this.shape.feet[i]; P.addScaledVector(r, -sx).addScaledVector(f, sz); k.h += f.y * sz - r.y * sx; k.x = P.x; k.y = P.y; k.z = P.z;
       const roll = rear && I.hand ? 0 : vl / R + (spun && drive * Fx > 0 ? 22 : 0); k.spin += (roll - k.spin) * Math.min(1, h * 40); k.angle += k.spin * h;
     }
     this.onGround = ground; this.rough = rough;
@@ -137,7 +150,7 @@ export class Car {
       P.set(i & 1 ? .98 : -.98, i & 4 ? .62 : -.27, i & 2 ? 2.15 : -2.15).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const below = g.h - P.y;
       if (below > 0) { n.set(g.nx, g.ny, g.nz); this.hit(n, below, 0, .12, 'floor'); }
     }
-    if (Math.abs(this.d) > T.halfAt(this.s) + EDGE - 3.2) for (const [x, z] of SIDE) for (const e of [-1, 1]) {
+    if (Math.abs(this.d) > T.halfAt(this.s) + EDGE - 3.2) for (const [x, z] of this.shape.side) for (const e of [-1, 1]) {
       P.set(x * e, 0, z).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const out = Math.abs(g.d) - g.w - EDGE, side = Math.sign(g.d);
       if (out > 0) { n.set(-side * T.rx[g.i], 0, -side * T.rz[g.i]); this.hit(n, out, .22, .16, 'wall'); }
     }
@@ -154,18 +167,18 @@ export class Car {
 // Car against car: oriented boxes seen from above, separated along the axis of least overlap
 const ax = [new V, new V, new V, new V], D2 = new V;
 export function collide(A, B) {
-  D2.subVectors(B.p, A.p); if (Math.abs(D2.y) > 1.15 || D2.x * D2.x + D2.z * D2.z > 31) return 0;
-  ax[0].set(-1, 0, 0).applyQuaternion(A.q); ax[1].set(0, 0, 1).applyQuaternion(A.q); ax[2].set(-1, 0, 0).applyQuaternion(B.q); ax[3].set(0, 0, 1).applyQuaternion(B.q); D2.addScaledVector(ax[3], MID).addScaledVector(ax[1], -MID);
+  D2.subVectors(B.p, A.p); if (Math.abs(D2.y) > 1.15 || D2.x * D2.x + D2.z * D2.z > 36) return 0; const a0 = A.shape, b0 = B.shape;
+  ax[0].set(-1, 0, 0).applyQuaternion(A.q); ax[1].set(0, 0, 1).applyQuaternion(A.q); ax[2].set(-1, 0, 0).applyQuaternion(B.q); ax[3].set(0, 0, 1).applyQuaternion(B.q); D2.addScaledVector(ax[3], b0.mid).addScaledVector(ax[1], -a0.mid);
   let min = 9, nn = null;
   for (const c of ax) {
-    c.y = 0; c.normalize(); let ext = 0; for (let k = 0; k < 4; k++) ext += Math.abs(c.x * ax[k].x + c.z * ax[k].z) * HALF[k % 2];
+    c.y = 0; c.normalize(); let ext = 0; for (let k = 0; k < 4; k++) ext += Math.abs(c.x * ax[k].x + c.z * ax[k].z) * (k < 2 ? a0 : b0).half[k % 2];
     const s = D2.x * c.x + D2.z * c.z, o = ext - Math.abs(s); if (o <= 0) return 0; if (o < min) { min = o; nn = n.copy(c).multiplyScalar(s < 0 ? -1 : 1).clone(); }
   }
   const give = A.parked ? 0 : .5; A.p.addScaledVector(nn, -min * give); B.p.addScaledVector(nn, min * (1 - give));       // a parked car stands like a wall
   let k = 0; P.set(0, 0, 0);                                  // contact point: average of the corners that are inside the other car
-  for (const [C, O] of [[A, B], [B, A]]) for (let i = 0; i < 4; i++) {
-    a.set(i & 1 ? HALF[0] : -HALF[0], 0, MID + (i & 2 ? HALF[1] : -HALF[1])).applyQuaternion(C.q).add(C.p); b.subVectors(a, O.p).applyQuaternion(q.copy(O.q).invert());
-    if (Math.abs(b.x) < HALF[0] + .15 && Math.abs(b.z - MID) < HALF[1] + .15) { P.add(a); k++; }
+  for (const [C, O] of [[A, B], [B, A]]) for (let i = 0; i < 4; i++) { const { half: h, mid } = C.shape, o = O.shape;
+    a.set(i & 1 ? h[0] : -h[0], 0, mid + (i & 2 ? h[1] : -h[1])).applyQuaternion(C.q).add(C.p); b.subVectors(a, O.p).applyQuaternion(q.copy(O.q).invert());
+    if (Math.abs(b.x) < o.half[0] + .15 && Math.abs(b.z - o.mid) < o.half[1] + .15) { P.add(a); k++; }
   }
   if (k) P.divideScalar(k); else P.addVectors(A.p, B.p).multiplyScalar(.5);
   const at = P.clone(), va = new V().subVectors(at, A.p).cross(A.w).negate().add(A.v), vb = new V().subVectors(at, B.p).cross(B.w).negate().add(B.v), rel = vb.sub(va), vn = rel.dot(nn);
@@ -202,7 +215,7 @@ export class Driver {
     for (const q of T.ramps) { const g2 = ((q.s - c.s) + T.len) % T.len; if (g2 < 90 || g2 > T.len - 20) line = Math.abs(line - q.d) < q.hw + 1.4 ? -Math.sign(q.d) * 3.6 : line; }
     const lim = T.halfAt(c.s + look) - 1.2; T.point(c.s + look, clamp(line, -lim, lim), aim); aim.sub(c.p).applyQuaternion(q.copy(c.q).invert());
     const I = c.in, ang = Math.atan2(-aim.x, aim.z), lock = clamp(2.8 * 17 / Math.max(c.fwd * c.fwd, 30) + .06, 0, .56), d = Math.atan(2 * 2.8 * Math.sin(ang) / Math.max(4, Math.hypot(aim.x, aim.z)));
-    I.steer = clamp((d * 1.25 + c.beta * -.5) / lock, -1, 1); const e = v - c.fwd;
+    I.steer = clamp((d * 1.25 + c.beta * -.5) / lock, -1, 1); if (c.fwd > 0 && c.v.x * T.tx[c.idx] + c.v.z * T.tz[c.idx] < 0) v = Math.min(v, 8); const e = v - c.fwd;     // going the wrong way: slow enough to turn round
     I.gas = e > 0 ? clamp(.3 + e * .5, 0, 1) : 0; I.brake = e < -1 ? clamp(-e * .22, 0, 1) : 0; I.hand = false;
     I.nitro = e > 9 && Math.abs(ang) < .06 && c.nitro > (I.nitro ? 2 : 55);
     c.nitro = Math.min(100, c.nitro + dt * 4);
