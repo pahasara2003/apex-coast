@@ -2,7 +2,7 @@
 // Seats are numbered 0 to 5. Seat 0 opened the room; it also drives the computer cars and passes on what the others send.
 import { Vector3, Quaternion } from '../vendor/three.module.min.js';
 export const SEATS = 6;
-const VERSION = 2, PREFIX = 'apexcoast-', SIZE = 20, SILENT = 9, WAIT = 20;                                   // SILENT: seconds without a word before somebody counts as gone
+const VERSION = 3, PREFIX = 'apexcoast-', SIZE = 20, SILENT = 9, WAIT = 20;                                   // SILENT: seconds without a word before somebody counts as gone
 // Finding a way to each other: the first two tell a browser its public address, which is enough on most networks. Where direct connections are blocked, the relay passes everything on.
 // Its login is public by nature, as every player's browser needs it; it opens nothing but a small free monthly allowance (Metered, 500 MB) and can be replaced in their dashboard.
 const HELP = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, { urls: [':80', ':80?transport=tcp', ':443'].map(p => 'turn:global.relay.metered.ca' + p).concat('turns:global.relay.metered.ca:443?transport=tcp'), username: 'ff80c31fe12ef773aa160001', credential: 'R3dhCpGCf+uZ1nf3' }] };
@@ -15,11 +15,9 @@ export const roomIn = text => /(?:^|#room=)([2-9A-HJ-NP-Z]{3})[\s-]?([2-9A-HJ-NP
 // Starting places by seat: computer cars in front, people behind them, taking turns from race to race
 export function deal(people, turn = 0, mix = a => a) { const out = [], rest = mix([...Array(SEATS).keys()].filter(s => !people.includes(s))); rest.forEach((s, i) => { out[s] = i; }); people.forEach((s, i) => { out[s] = rest.length + (i + turn) % people.length; }); return out; }
 
-// Which car stands in which seat, the same on every screen: people drive what they chose, each computer driver the car of its own seat number, or one nobody has if that is taken
-export function rides(people, count) {                                                                         // people: seat -> { car }
-  const out = [], used = Array(count).fill(0), take = (s, k) => { out[s] = k; used[k]++; }; for (const [s, p] of people) take(s, p.car < count ? p.car : 0);
-  for (let s = 0; s < SEATS; s++) if (out[s] === undefined) { const cost = k => used[k] * 9 + (k === s ? 0 : k && k < SEATS ? 2 : 1); take(s, used.reduce((a, _, k) => cost(k) < cost(a) ? k : a, 0)); } return out;
-}
+// Which car each seat drives: people the one they chose, computer drivers whatever the draw says, one number from 0 to 1 a seat. The host's draw counts for the whole room, so every screen shows the same cars.
+export const draw = () => Array.from({ length: SEATS }, Math.random);
+export const rides = (people, count, luck) => Array.from({ length: SEATS }, (_, s) => people.has(s) ? (people.get(s).car < count ? people.get(s).car : 0) : Math.min(count - 1, Math.floor(Math.abs(+luck?.[s] || 0) * count)));
 
 // ---- cars on the wire: race number, race clock, then twenty numbers per car ----
 export function pack(race, clock, list) {                                                                      // list: [seat, car]

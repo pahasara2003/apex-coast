@@ -46,16 +46,17 @@ export async function loadCars(wish) {                                          
     for (const k in sets) sets[k] = mergeGeometries(sets[k]); return sets; };
   // Number plates with the driver's name and the maker's badge: four small faces a car, all from one picture a seat. The big emblem stands behind the car in the menu.
   const LINE = Object.fromEntries(Object.entries(logos).map(([k, d]) => [k, new Path2D(d)])), SHIELD = new Path2D('M3 1.5H21V13C21 18 17 21.500 12 23.500C7 21.500 3 18 3 13Z'), OVAL = new Path2D('M0 12A12 7.600 0 0 1 24 12A12 7.600 0 0 1 0 12Z'), APEX = [new Path2D('M2 59 31 5H40.4C36 14 34.6 21.5 39.6 28 43.6 33.2 42.4 37.4 36 41 25.6 46.6 20 50.600 18.600 59Z'), new Path2D('M43.2 5H49L63 59H36.4C37 53.400 41.600 50.400 47.600 46.600 55 41.800 55.400 35.400 50.400 29.800 44.400 23.200 40.800 16 43.200 5Z')];
-  function logo(c, id, x, y, size, plain) {                                                                      // on a square, in the maker's colours or plain white
+  function logo(c, id, x, y, size, plain, ink) {                                                                      // on a square, in the maker's colours or plain white; ink: for the pale ones on a white ground
     c.save(); c.translate(x, y); c.scale(size / 24, size / 24); const fill = (color, path, k = 1, dx = 0, dy = 0) => { c.save(); c.translate(12 + dx, 12 + dy); c.scale(k, k); c.translate(-12, -12); c.fillStyle = color; c.fill(path); c.restore(); }, l = LINE[id];
-    if (!l) { c.scale(24 / 64, 24 / 64); c.fillStyle = '#fff'; c.fill(APEX[0]); c.fillStyle = plain ? '#fff' : '#ff5a1f'; c.fill(APEX[1]); } else if (plain) fill('#fff', l);
+    if (!l) { c.scale(24 / 64, 24 / 64); c.fillStyle = ink || '#fff'; c.fill(APEX[0]); c.fillStyle = plain ? '#fff' : '#ff5a1f'; c.fill(APEX[1]); } else if (plain) fill('#fff', l);
     else if (id === 'porsche') { c.save(); c.beginPath(); c.moveTo(3, 1.9); c.quadraticCurveTo(12, -1.400, 21, 1.9); c.lineTo(20.600, 12); c.quadraticCurveTo(20, 20, 12, 23.800); c.quadraticCurveTo(4, 20, 3.400, 12); c.closePath(); c.fillStyle = '#e3bf63'; c.fill(); c.restore(); fill('#5a1410', l); }
     else if (id === 'ferrari') { fill('#14161a', SHIELD, 1.02); fill('#ffd400', SHIELD, .95); fill('#0b0c0e', l, .72, 0, .3); }
     else if (id === 'lamborghini') { fill('#d9b04a', SHIELD, 1.02); fill('#0b0c0e', SHIELD, .92); fill('#e2bd5a', l, .62, 0, -.6); }
     else if (id === 'bugatti') { fill('#e8e8ea', OVAL); fill('#b5121b', OVAL, .92); fill('#fff', l, .42); }
     else if (id === 'bmw') { c.beginPath(); c.arc(12, 12, 12, 0, 7); c.fillStyle = '#0c0e11'; c.fill(); fill('#fff', l); for (const a of [Math.PI, 0]) { c.beginPath(); c.moveTo(12, 12); c.arc(12, 12, 6.200, a, a + Math.PI / 2); c.closePath(); c.fillStyle = '#1c7fd6'; c.fill(); } }
-    else fill('#e6e8ea', l); c.restore();
+    else fill(ink || '#e6e8ea', l); c.restore();
   }
+  const badges = {}, badge = (i, onWhite) => badges[i + !!onWhite * 100] ||= (() => { const cv = Object.assign(document.createElement('canvas'), { width: 96, height: list[i].id === 'audi' ? 42 : 96 }); logo(cv.getContext('2d'), list[i].id, 3, cv.height / 2 - 45, 90, false, onWhite && '#15181b'); return cv.toDataURL(); })();      // for the page
   const PLATE = [512, 112], picture2 = (w, h) => { const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }), t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return [cv.getContext('2d'), t]; };
   const markG = list.map(k => mergeGeometries(k.marks.map(([x, y, z, uy, uz, w, h], n) => { const back = n & 1 ? -1 : 1, g = new THREE.PlaneGeometry(w, h), X = new THREE.Vector3(back, 0, 0), U = new THREE.Vector3(0, uy, uz); g.applyMatrix4(new THREE.Matrix4().makeBasis(X, U, X.clone().cross(U)).setPosition(x, y, z)); const uv = g.attributes.uv, H = 384; for (let i = 0; i < 4; i++) n < 2 ? uv.setY(i, 1 - (1 - uv.getY(i)) * PLATE[1] / H) : uv.setXY(i, (128 + uv.getX(i) * 256) / 512, uv.getY(i) * 256 / H); return g; })));
   function emblem() {                                                                                            // stands upright behind the car, turned to the camera
@@ -106,5 +107,5 @@ export async function loadCars(wish) {                                          
       car.T.ground(car.p.x, car.p.z, car.idx, g); up.set(g.nx, g.ny, g.nz); const h = car.p.y - CG - g.h, yaw = Math.atan2(2 * (car.q.x * car.q.z + car.q.w * car.q.y), 1 - 2 * (car.q.x ** 2 + car.q.y ** 2)), dx = Math.sin(yaw) * mid, dz = Math.cos(yaw) * mid; blob.visible = h < 2.2; blob.material.opacity = Math.max(0, 1 - h / 1.6) * .92; blob.position.set(car.p.x + dx, g.h + .02 - (g.nx * dx + g.nz * dz) / g.ny, car.p.z + dz); blob.quaternion.setFromUnitVectors(Y, up).multiply(q.setFromAxisAngle(Y, yaw));
     } };
   }
-  return { list, shapes, first, make, picture, rack, emblem, load };
+  return { list, shapes, first, make, picture, rack, emblem, badge, load };
 }

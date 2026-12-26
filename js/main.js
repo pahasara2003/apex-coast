@@ -10,7 +10,7 @@ import { Governor } from './governor.js';
 import { Timing, fmt } from './timing.js';
 import { buildHud, PLACES } from './hud.js';
 import { touch, small, filled, fill, gate, covered, watch, pads, tilting } from './touch.js';
-import { Room, SEATS, tidy, roomIn, deal, rides, pack, follow, settle } from './net.js';
+import { Room, SEATS, tidy, roomIn, deal, rides, draw as drawCars, pack, follow, settle } from './net.js';
 
 const $ = i => document.getElementById(i), V3 = THREE.Vector3, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PAINTS = [['Signal red', '#a80c0c', '#ee3b30'], ['Tangerine', '#cc3a02', '#ff7a2e'], ['Racing yellow', '#e0b000', '#ffdc2e'], ['Acid lime', '#7d9a05', '#b4d62a'], ['Lagoon', '#03606e', '#1fb3c4'], ['Deep blue', '#07204f', '#3f74dd'], ['Salt white', '#d9dcdc', '#cfd5da'], ['Jet black', '#07080a', '#8b93a0']];     // name, paint, and the brighter tone that stands for it on screen
@@ -28,11 +28,11 @@ const scene = Object.assign(new THREE.Scene(), { matrixWorldAutoUpdate: false })
 const me = new Car(T, 'You'), rivals = RIVALS.map(([n]) => new Car(T, n)), cars = [me, ...rivals], drivers = cars.map((c, i) => new Driver(c, i ? .985 : .96, i ? [0, 0, .6, -.6, 1, -1][i] : 0));
 const info = cars.map((c, i) => ({ name: c.name, tone: i ? RIVALS[i - 1][2] : PAINTS[0][2], seat: i, grid: i || 6 }));
 // Seats: car 0 is always the one driven here. Alone that is seat 0; in a room everybody keeps the seat the host gave them, and a computer driver has every seat without a person.
-let crest = null, garage = null, ride = 0, net = null, seats = info.map(d => d.seat), humans = new Set([0]), slots = deal([0]), race = 0, turn = 0, at = 0;                  // at: when the lights go out, on the host's clock
+let crest = null, garage = null, ride = 0, net = null, seats = info.map(d => d.seat), humans = new Set([0]), slots = deal([0]), race = 0, turn = 0, luck = drawCars(), at = 0;                  // at: when the lights go out, on the host's clock
 const mycard = () => ({ name: myName, paint, car: ride });
 function cast(people = new Map([[0, mycard()]]), seat = 0) {
-  seats = [seat, ...info.keys()].filter((s, i) => !i || s !== seat); humans = new Set(people.keys()); const drive = garage && rides(people, garage.list.length);
-  cars.forEach((c, i) => { const s = seats[i], p = people.get(s), r = RIVALS[s - 1]; c.far = false; c.name = i ? p?.name || r[0] : myName || 'You'; Object.assign(info[i], { name: c.name, tone: p ? PAINTS[p.paint][2] : r[2], seat: s }); models[i]?.paint(p ? PAINTS[p.paint][1] : r[1]); models[i]?.name(i ? c.name : myName); if (drive) { c.shape = garage.shapes[drive[s]]; models[i]?.wear(drive[s]); } }); board.who();
+  seats = [seat, ...info.keys()].filter((s, i) => !i || s !== seat); humans = new Set(people.keys()); const drive = garage && rides(people, garage.list.length, luck);
+  cars.forEach((c, i) => { const s = seats[i], p = people.get(s), r = RIVALS[s - 1]; c.far = false; c.name = i ? p?.name || r[0] : myName || 'You'; Object.assign(info[i], { name: c.name, tone: p ? PAINTS[p.paint][2] : r[2], seat: s, badge: drive && garage.badge(drive[s], !i), make: drive && garage.list[drive[s]].name }); models[i]?.paint(p ? PAINTS[p.paint][1] : r[1]); models[i]?.name(i ? c.name : myName); if (drive) { c.shape = garage.shapes[drive[s]]; models[i]?.wear(drive[s]); } }); board.who();
 }
 const timing = new Timing(T.len, [PLACES[1][1], PLACES[2][1]]); try { const q = JSON.parse(localStorage.record); if (q.lap > 0 && q.sec.length === 3 && q.tr.length === Math.floor(T.len / 20) + 1) timing.record = q; } catch { }
 let board, state = 'load', clock = 0, wall = 0, count = 0, lamp = 0, view = 0, auto = false, wrong = 0, shake = 0, drifted = 0, order = cars, models = [], world, post, smoke, sparks, skids, glow, tails;
@@ -49,10 +49,10 @@ const park = () => {
   [...seats].sort((a, b) => humans.has(b) - humans.has(a) || a - b).forEach((s, i) => cars[seats.indexOf(s)].reset(T.startS + LINE[i][0], LINE[i][1]));
 };
 function start() {
-  const hold = 3.9 + Math.random() * .9; if (!net) { cast(); slots = deal([0], 0, mix); return line(hold); } if (!net.host) return;
-  const m = { k: 'start', race: race + 1, at: net.time() + hold + .3, hold, laps, time, people: [...net.people], slots: deal([...net.people.keys()], turn++, mix) }; net.busy = true; net.share(); net.tell(m); together(m);
+  const hold = 3.9 + Math.random() * .9; if (!net) { cast(); slots = deal([0], 0, mix); luck = drawCars(); return line(hold); } if (!net.host) return;
+  const m = { k: 'start', race: race + 1, at: net.time() + hold + .3, hold, laps, time, luck, people: [...net.people], slots: deal([...net.people.keys()], turn++, mix) }; net.busy = true; net.share(); net.tell(m); together(m); luck = drawCars(); settings();                     // the next race's cars, already on show in the room afterwards
 }
-function together(m) { race = m.race; at = m.at; laps = clamp(m.laps | 0, 1, 3); if (m.time !== time && TIMES[m.time]) pickTime(m.time); cast(new Map(m.people), net.seat); slots = m.slots; cars.forEach((c, i) => { c.far = net.host ? i > 0 && humans.has(seats[i]) : i > 0; }); line(clamp(m.hold, 1, 9)); }
+function together(m) { race = m.race; at = m.at; laps = clamp(m.laps | 0, 1, 3); if (m.time !== time && TIMES[m.time]) pickTime(m.time); luck = m.luck; cast(new Map(m.people), net.seat); slots = m.slots; cars.forEach((c, i) => { c.far = net.host ? i > 0 && humans.has(seats[i]) : i > 0; }); line(clamp(m.hold, 1, 9)); }
 let hold = 0, form = []; const mix = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(x => x[1]);      // form: who is quick today, and each driver's good and bad spells: pace, phase, seconds
 const kind = c => garage.list[models[cars.indexOf(c)].worn.i];                                                 // the car a seat drives, as in cars.json
 function line(seconds) { grid(); form = mix([1, .993, .986, .979, .972]).map(k => [k, Math.random() * 6.3, 19 + Math.random() * 16]); show(null); state = 'count'; count = hold = seconds; board.lights(0); $('hint').hidden = false; camT = null; sound.start(cars.map(kind)); document.activeElement?.blur(); }
@@ -118,7 +118,7 @@ function passed(c, e) {
 const live = () => state === 'race' || state === 'done';
 function join(id) {
   note(''); const r = net = new Room(mycard(), {
-    change() { if (net !== r) return; if (!r.host && state === 'menu') { if (TIMES[r.set.time] && r.set.time !== time) pickTime(r.set.time); laps = clamp(r.set.laps | 0, 1, 3); } if (state === 'menu') r.ready && page === 'join' ? open('room') : (park(), roster()); if (state === 'menu' && document.activeElement === document.body) $('copy').focus(); },
+    change() { if (net !== r) return; if (!r.host) luck = r.set.luck; if (!r.host && state === 'menu') { if (TIMES[r.set.time] && r.set.time !== time) pickTime(r.set.time); laps = clamp(r.set.laps | 0, 1, 3); } if (state === 'menu') r.ready && page === 'join' ? open('room') : (park(), roster()); if (state === 'menu' && document.activeElement === document.body) $('copy').focus(); },
     closed(why) { if (net !== r) return; net = null; note(why); for (const c of cars) c.far = false; humans = new Set([seats[0]]); if (state === 'menu') { if (page === 'room') open('home'); else park(); } else { if (!$('pause').hidden) resume(); say('Connection lost, computer drivers take over', 'bad'); if (state === 'count') count = Math.max(count, .1); } roster(); },
     start(m) { if (net === r) together(m); },
     stop() { if (net === r && state !== 'menu') menu(); },
@@ -127,7 +127,7 @@ function join(id) {
     cars(m) { if (net !== r || m.race !== race || !live()) return; for (const p of m.cars) { const c = cars[seats.indexOf(p.seat)]; if (!c?.far || m.clock <= c.heard || m.clock < c.bump && clock - c.heard < .3) continue; c.heard = m.clock; follow(c, p, m.clock, clock); } },     // a report from before a bump knows nothing of it
     tick() { if (net !== r) return; const t = performance.now(), raw = (t - last) / 1000; if (raw > .15 && state !== 'load') { last = t; step(Math.min(raw, .25)); } if (live()) r.ship(seat => pack(race, clock, r.host ? cars.map((c, i) => [seats[i], c]).filter(([s]) => s !== seat) : [[seats[0], me]])); }
   }, garage.list.length, PAINTS.length);
-  r.set = { time, laps }; r.begin(id); id ? roster() : open('room');
+  r.set = { time, laps, luck }; r.begin(id); id ? roster() : open('room');
 }
 function leave() { const r = net; net = null; r?.close(); if (roomIn(location.hash)) history.replaceState(null, '', location.pathname + location.search); note(''); if (state !== 'menu') menu(); }
 function invited() { const id = roomIn(location.hash); if (!id) return false; open('join'); $('code').value = spaced(id); if (myName) join(id); else if (!touch.on) $('name2').focus(); return true; }    // somebody with a saved name goes straight in
@@ -233,7 +233,7 @@ async function steerBy(to) {
   way = to; const works = await tilting(to === 'tilt') || !touch.on; if (!works) { way = 'taps'; note('This browser gives no access to a motion sensor, so the arrows stay.'); } try { localStorage.way = way; } catch { }
   for (const r of $('ways').querySelectorAll('input')) r.checked = r.value === way; $('tapway').textContent = way === 'tilt' ? 'Arrows to steer' : 'Tilt to steer';
 }
-const settings = () => { if (net?.host) { net.set = { time, laps }; net.share(); } };
+const settings = () => { if (net?.host) { net.set = { time, laps, luck }; net.share(); } };
 function setup() {
   const names = document.querySelectorAll('.name.text'); board = buildHud(T, timing, cars, info);
   const mine = () => { $('paintname').textContent = PAINTS[paint][0]; $('mypaint').style.setProperty('--c', PAINTS[paint][1]); info[0].tone = PAINTS[paint][2]; info[0].name = me.name = $('myname').textContent = myName || 'You'; models[0]?.name(myName); board.who(); net?.rename(mycard()); }; mine();

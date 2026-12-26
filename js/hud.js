@@ -9,7 +9,7 @@ export const MARKS = ['M8 .5 15.5 8 8 15.5.5 8ZM8 5 5 8l3 3 3-3Z', 'M7 1v14H1C5 
 const mark = ({ seat, tone }) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'mark'); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--tone', tone); p.setAttribute('d', MARKS[seat]); p.setAttribute('fill-rule', 'evenodd'); s.append(p); return s; };
 const placeAt = d => PLACES.findLast(p => d >= p[1]) || PLACES[0], ROW = 2.15, MORE = .7;
 
-export function buildHud(T, timing, cars, info) {                                                              // info: { name, tone, seat, grid } for each car; call who() after changing it
+export function buildHud(T, timing, cars, info) {                                                              // info: { name, tone, seat, grid, badge, make } for each car; call who() after changing it
   const me = cars[0], who = new Map(cars.map((c, i) => [c, info[i]])), last = {}, km = d => (d / 1000).toFixed(1);
   const set = (id, v) => { if (last[id] !== v) { last[id] = v; $(id).textContent = v; } }, css = (id, k, v) => { if (last[id + k] !== v) { last[id + k] = v; $(id).style.setProperty(k, v); } }, cls = (id, v) => { if (last[id + '.'] !== v) { last[id + '.'] = v; $(id).className = v; } };
 
@@ -18,7 +18,7 @@ export function buildHud(T, timing, cars, info) {                               
   const ridge = (x0, w, y0, h, n = 1) => Array.from({ length: n }, (_, l) => H.map((y, i) => `${(x0 + (l + i / 220) * w / n).toFixed(1)} ${(y0 + h - (y - low) / (top - low) * h).toFixed(1)}`)).flat().join('L');
 
   // ---- timing tower: places change at once, gaps twice a second and to a tenth, as on television ----
-  const rows = info.map((d, i) => { const r = el('div', i ? 'car' : 'car me'), g = el('span', 'gap'), p = el('span', 'pos'), t = el('i', 'note'), n = el('span', 'who'); r.append(p, mark(d), n, t, g); $('rows').append(r); return { r, g, p, t, n, at: -1, top: -1, until: 0, ahead: null, held: 0 }; });
+  const rows = info.map((d, i) => { const r = el('div', i ? 'car' : 'car me'), g = el('span', 'gap'), p = el('span', 'pos'), t = el('i', 'note'), n = el('span', 'who'), b = el('img', 'make'); r.append(p, mark(d), n, b, t, g); $('rows').append(r); return { r, g, p, t, n, b, at: -1, top: -1, until: 0, ahead: null, held: 0 }; });
   let toLeader = false;
   function tower(order, clock, racing, gaps) {
     const pos = order.indexOf(me) + 1;
@@ -125,7 +125,7 @@ export function buildHud(T, timing, cars, info) {                               
   const menu = () => { set('m-len', `${(T.len / 1000).toFixed(2)} km`); set('m-climb', `${Math.round(H.reduce((a, y, i) => a + Math.max(0, y - (H[i - 1] ?? y)), 0))} m`); set('m-best', timing.record ? fmt(timing.record.lap) : 'Not set'); };
 
   return {
-    say, flash, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; keep = null; mOn = false; mWarn = 0; $('say').hidden = $('flash').hidden = $('mirror').hidden = true; $('hud').classList.remove('rear'); for (const w of rows) { w.at = -1; w.until = 0; w.ahead = null; w.held = 0; w.t.className = 'note'; } },
+    say, flash, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; if (d.badge) Object.assign(rows[i].b, { src: d.badge, alt: d.make }); rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; keep = null; mOn = false; mWarn = 0; $('say').hidden = $('flash').hidden = $('mirror').hidden = true; $('hud').classList.remove('rear'); for (const w of rows) { w.at = -1; w.until = 0; w.ahead = null; w.held = 0; w.t.className = 'note'; } },
     update(order, clock, state) {                                                                              // called 15 times a second; only the car panel needs every call
       if (!w) size(); tower(order, clock, state === 'race', beat % 7 === 0); if (beat % 2) lapCard(clock); else map(); rear(clock, state); speed(order, clock); beat++;
     }
