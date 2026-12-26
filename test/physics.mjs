@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { buildTrack, HW, EDGE } from '../js/track.js';
 const WALL = HW + EDGE;
-import { Car, Driver, collide, keySteer, shapeOf, AXLES, H } from '../js/physics.js';
+import { Car, Driver, collide, keySteer, shapeOf, AXLES, CG, H } from '../js/physics.js';
 const T = buildTrack(), only = process.argv[2], ok = (n, f) => { if (only && !n.includes(only)) return; console.log('ok  ', n, '->', f() ?? ''); };
 const run = (c, s, f) => { for (let t = 0; t < s; t += H) { f?.(t); c.step(); assert(Number.isFinite(c.p.x + c.v.x + c.w.x + c.q.x), 'NaN'); } };
 const hold = c => { const k = c.idx; c.in.steer = 0; };
@@ -37,6 +37,13 @@ ok('six-car pack finishes a lap', () => {
   while (t < T.len / 30 && cars.some(c => c.dist < T.len)) { cars.forEach((c, i) => { D[i].update(H, cars); c.step(); c.dist += c.advance; c.hits.length = 0; if (c.stuck > 2) { c.reset(c.s, 0); resets++; } if (c.dist >= T.len && !c.t) c.t = t; }); for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) if (collide(cars[i], cars[j]) > 1) bumps++; t += H; }
   assert(cars.every(c => c.t), 'unfinished: ' + cars.map(c => c.dist | 0)); return `laps ${cars.map(c => c.t.toFixed(1))}, bumps ${bumps}, resets ${resets}`;
 });
+ok('five cars at race speed go round one that stands on the road', () => {
+  let hits = 0, slowest = 1e9, n = 0, late = 0;
+  for (const s of [500, 1500, 3300, 4300, 5600, 7000, 8000]) for (const d of [-4, 0, 3]) { const stop = new Car(T); stop.reset(s, d); stop.in = { steer: 0, gas: 0, brake: 1, hand: true, nitro: false }; const pack = [0, 1, 2, 3, 4].map(i => { const c = new Car(T); c.reset((s - 260 - i * 11 + T.len) % T.len, i % 2 ? 2.4 : -2.4, 45); return c; }), all = [stop, ...pack], D = pack.map((c, i) => new Driver(c, 1 - i * .015)); n++;
+    for (let t = 0; t < 14; t += H) { D.forEach(x => x.update(H, all)); for (const c of all) c.step(); for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) if (collide(all[i], all[j]) > .6 && !i) hits++; for (const c of pack) slowest = Math.min(slowest, c.fwd); }
+    late += pack.filter(c => ((c.s - s) + T.len * 1.5) % T.len - T.len / 2 < 20).length; }
+  assert(hits < 9 && slowest > 10 && late === 0, `${hits} knocks, ${late} cars held up in ${n} places, slowest ${(slowest * 3.6).toFixed(0)} km/h`); return `${n} places, ${hits} frames of touching, slowest ${(slowest * 3.6).toFixed(0)} km/h`;
+});
 ok('playable on a keyboard: a person tapping keys', () => {        // on/off keys, decisions only 6 times a second
   const o = []; for (const skill of [.85, .97]) {
     const c = new Car(T), D = new Driver(c, skill); c.reset(T.startS, 0, 30); let st = 0, t = 0, dist = 0, hit = new Set, resets = 0, k = 0, key = 0, gas = 1, brake = 0;
@@ -55,11 +62,24 @@ ok('the bodywork stays on the road side of every barrier', () => {
     run(c, 1.2, t => { if (t) for (const [x, z] of body) for (const k of [-1, 1]) { P.set(x * k, 0, z).applyQuaternion(c.q).add(c.p); T.ground(P.x, P.z, c.idx, g); worst = Math.max(worst, Math.abs(g.d) - g.w - EDGE); } }); }
   assert(worst < .04, `${(worst * 100).toFixed(1)} cm into the wall`); return `deepest ${(worst * 100).toFixed(1)} cm`;
 });
+ok('hitting a banked corner barrier does not launch the car', () => {
+  const V = new Car(T).p.constructor, Q = new Car(T).q.constructor, P = new V(), g = {}; let top = 0, up = 1, pinch = 0;
+  for (const [s, e] of [[1110, -1], [3780, -1], [4110, 1], [4230, 1], [6630, 1]]) {
+    const c = new Car(T); c.reset(s, e * (T.halfAt(s) - 1.2), 55); T.ground(c.p.x, c.p.z, c.idx, g); const u = new V(g.nx, g.ny, g.nz);
+    c.q.premultiply(new Q().setFromUnitVectors(new V(0, 1, 0), u)).premultiply(new Q().setFromAxisAngle(u, -e * 1.1)); c.v.set(0, 0, 1).applyQuaternion(c.q).multiplyScalar(55); c.p.y = g.h + CG; c.in.gas = 1; c.in.steer = e * .9;
+    run(c, 1.2, () => { T.ground(c.p.x, c.p.z, c.idx, g); top = Math.max(top, c.p.y - g.h); up = Math.min(up, c.up); });
+  }
+  const a = new Car(T), b = new Car(T); a.reset(4230, T.halfAt(4230) + EDGE - 1.15, 40); b.reset(4230, T.halfAt(4230) + EDGE - 3.2, 40); const q = new Q().setFromAxisAngle(new V(0, 1, 0), -.35); b.q.premultiply(q); b.v.applyQuaternion(q); a.in.gas = b.in.gas = 1; b.in.steer = 1;
+  for (let t = 0; t < 1; t += H) { a.step(); b.step(); collide(a, b); for (const [x, z] of a.shape.side) for (const k of [-1, 1]) { P.set(x * k, 0, z).applyQuaternion(a.q).add(a.p); T.ground(P.x, P.z, a.idx, g); pinch = Math.max(pinch, Math.abs(g.d) - g.w - EDGE); } }
+  assert(top < .7 && up > .95, `peak ${(top).toFixed(2)} m, min up ${up.toFixed(3)}`); assert(pinch < .04, `pinched ${(pinch * 100).toFixed(1)} cm past wall`);
+  return `peak ${(top * 100).toFixed(0)} cm above road, min up ${up.toFixed(3)}, pinch ${(pinch * 100).toFixed(1)} cm`;
+});
 // The light bodies as the game loads them: x y z in metres from the middle between the axles
 const dir = new URL('../assets/cars/', import.meta.url), points = id => { const b = fs.readFileSync(new URL(id + '_lo.glb', dir)), n = b.readUInt32LE(12), j = JSON.parse(b.subarray(20, 20 + n)), node = j.nodes.find(q => q.name === 'body_lo'); return j.meshes[node.mesh].primitives.map(p => { const a = j.accessors[p.attributes.POSITION], v = j.bufferViews[a.bufferView], out = []; assert.equal(a.componentType, 5122); for (let i = 0; i < a.count; i++) for (let k = 0; k < 3; k++) out.push(b.readInt16LE(28 + n + v.byteOffset + (a.byteOffset || 0) + i * v.byteStride + k * 2) / 32767 * node.scale[k] + node.translation[k]); return out; }); };
 for (const k of JSON.parse(fs.readFileSync(new URL('cars.json', dir)))) ok(`bodywork of ${k.id}`, () => {
   const all = points(k.id), S = shapeOf(k, all), low = []; for (const p of all) for (let i = 0; i < p.length; i += 3) if (p[i + 1] < .78 && Math.abs(p[i]) < k.width / 2 + .03) low.push([p[i], p[i + 2] + AXLES]);
   assert(Math.abs(S.half[0] * 2 - k.width) < .12, `width ${S.half[0] * 2}`); assert(Math.abs(S.half[1] * 2 - k.length) < .25, `length ${S.half[1] * 2}`); let worst = 0, spare = 0; for (let d = 0; d < 360; d += 2) { const x = Math.cos(d / 57.3), z = Math.sin(d / 57.3), far = l => l.reduce((m, [a, b]) => Math.max(m, Math.abs(a * x) + b * z), -9); worst = Math.max(worst, far(low) - far(S.side)); spare = Math.max(spare, far(S.side) - far(low)); } assert(worst < .05 && spare < .16, `${(worst * 100).toFixed(1)} cm of the body outside the outline, ${(spare * 100).toFixed(1)} cm of air inside`);
+  let clear = 9; for (const p of all) for (let i = 0; i < p.length; i += 3) { const dz = p[i + 2] + AXLES - S.cam[1]; if (Math.abs(p[i]) < .8 && dz >= -.1 && dz <= .3) clear = Math.min(clear, S.cam[0] - (p[i + 1] - CG + Math.max(0, dz) * 1.1)); } assert(clear > .04, `POV camera too close to body (${(clear * 100).toFixed(1)} cm)`);
   for (const [gap, hit] of [[.02, false], [-.02, true]]) { const a = new Car(T), b = new Car(T); a.shape = S; a.reset(400, 0, 30); b.reset(400, a.shape.half[0] + b.shape.half[0] + gap, 30); const x = b.p.clone(); collide(a, b); assert.equal(b.p.distanceTo(x) > 0, hit, 'touches where the paint is'); }
   const c = new Car(T); c.shape = S; c.reset(T.startS, 0, 20); run(c, .5); const w = c.wheels, at = (i, j) => Math.hypot(w[i].x - w[j].x, w[i].y - w[j].y, w[i].z - w[j].z); assert(Math.abs(at(0, 1) - 2 * k.front.x) < .02 && Math.abs(at(2, 3) - 2 * k.rear.x) < .02, 'tyre marks as far apart as the tyres'); assert(Math.abs(at(0, 2) - Math.hypot(k.wheelbase, k.front.x - k.rear.x)) < .03, 'and as far as the axles');
   return `box ${(S.half[0] * 2).toFixed(2)} x ${(S.half[1] * 2).toFixed(2)} m, outline at most ${(spare * 100).toFixed(0)} cm outside the body`;

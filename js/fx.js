@@ -1,9 +1,9 @@
 // Post-processing (motion blur, bloom, film response), particles and skid marks.
 import * as THREE from '../vendor/three.module.min.js';
 import { U, AIR } from './light.js';
-import { smooth, clamp, lerp } from './track.js';
+import { smooth, clamp, lerp, EDGE } from './track.js';
 import { MARKS } from './hud.js';
-const { WebGLRenderTarget: RT, ShaderMaterial, Vector2, Matrix4 } = THREE;
+const { Vector3: V3, WebGLRenderTarget: RT, ShaderMaterial, Vector2, Matrix4 } = THREE;
 const VS = 'varying vec2 v; void main(){ v=uv; gl_Position=vec4(position.xy,0.,1.); }';
 
 const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, internalFormat: 'R11F_G11F_B10F' };   // half the bandwidth of RGBA16F, which is what laptops run out of
@@ -12,37 +12,65 @@ const HDR = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type, intern
 // The first places belong to the name tags of the other cars, which follow them without touching the page.
 const TAGS = 5, PLAIN = '"Apex Sans",system-ui,sans-serif';
 export class Glass {
-  constructor(max = 14 + TAGS) {
+  constructor(max = 18 + TAGS) {
     const g = this.g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)); g.setIndex([0, 1, 2, 2, 1, 3]); this.a = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); this.b = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('box', this.a); g.setAttribute('kind', this.b); this.c = new THREE.InstancedBufferAttribute(new Float32Array(max * 4), 4); g.setAttribute('tag', this.c); g.instanceCount = 0;
     this.tag = Array.from({ length: TAGS }, (_, i) => ({ i: i + 1, a: 0, p: 0, z: 0, w: 0, wait: 0, stuck: 0, held: 0 })); this.row = []; this.cars = []; this.ink = document.createElement('canvas'); this.names = Object.assign(new THREE.CanvasTexture(this.ink), { generateMipmaps: false, minFilter: THREE.LinearFilter, premultiplyAlpha: true }); this.em = 0; this.clear = []; document.fonts.ready.then(() => this.sig = '');
-    this.u = { t: { value: null }, R: { value: new Vector2(1, 1) }, px: { value: new Vector2 }, dial: { value: new THREE.Vector4 }, g: { value: new Vector2 }, on: { value: 0 }, tx: { value: this.names }, ts: { value: new THREE.Vector3 }, see: { value: null } };
+    this.u = { t: { value: null }, R: { value: new Vector2(1, 1) }, px: { value: new Vector2 }, dial: { value: new THREE.Vector4 }, g: { value: new Vector2 }, on: { value: 0 }, wl: { value: new THREE.Vector4 }, ws: { value: new THREE.Vector4 }, tx: { value: this.names }, ts: { value: new THREE.Vector3 }, see: { value: null }, mr: { value: null }, mg: { value: new THREE.Vector3(1.4, 1.4, 1.5) }, mwarn: { value: 0 } };
     const m = new THREE.Mesh(g, new ShaderMaterial({ uniforms: this.u, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
-      vertexShader: 'attribute vec4 box,kind,tag; varying vec2 p; varying vec4 k,g4; varying vec2 h; uniform vec2 R; uniform sampler2D see; void main(){ k=kind; g4=tag; h=box.zw; p=position.xy*(h+k.y*1.6); if(k.z>2.5){ k.w*=smoothstep(.15,.65,texelFetch(see,ivec2(int(tag.x+.5),0),0).r); if(position.y<0.) p.y-=tag.y; p.x=position.x<0.?min(p.x,tag.w-k.y):max(p.x,tag.w+k.y); if(k.w<.004){ gl_Position=vec4(2.,2.,2.,1.); return; } } gl_Position=vec4((box.xy+p)/R*2.-1.,0.,1.); }',
-      fragmentShader: `varying vec2 p,h; varying vec4 k,g4; uniform sampler2D t,tx; uniform vec3 ts; uniform vec2 R,px,g; uniform vec4 dial; uniform float on;
-        const float O=.7854,SW=4.7124; vec2 at(float a,float r){ return vec2(-sin(a),-cos(a))*r; }                      // angles run clockwise from the bottom
-        float arc(float th,float a0,float a1,float r,float w){ float d=th>a0&&th<a1?abs(length(p)-r):min(length(p-at(a0,r)),length(p-at(a1,r))); return clamp(w-d+.5,0.,1.); }
+      vertexShader: 'attribute vec4 box,kind,tag; varying vec2 p; varying vec4 k,g4; varying vec2 h; uniform vec2 R; uniform sampler2D see; void main(){ k=kind; g4=tag; h=box.zw; p=position.xy*(h+k.y*1.6); if(k.z>2.5&&k.z<3.5){ k.w*=smoothstep(.15,.65,texelFetch(see,ivec2(int(tag.x+.5),0),0).r); if(position.y<0.) p.y-=tag.y; p.x=position.x<0.?min(p.x,tag.w-k.y):max(p.x,tag.w+k.y); if(k.w<.004){ gl_Position=vec4(2.,2.,2.,1.); return; } } gl_Position=vec4((box.xy+p)/R*2.-1.,0.,1.); }',
+      fragmentShader: `varying vec2 p,h; varying vec4 k,g4; uniform sampler2D t,tx,mr; uniform vec3 ts,mg; uniform vec2 R,px,g; uniform vec4 dial,wl,ws; uniform float on,mwarn;
+        const vec3 HOT=vec3(1.,.353,.122);
+        float seg(vec2 p,vec2 a,vec2 b,float r){ vec2 lo=min(a,b)-r,hi=max(a,b)+r,d=max(lo-p,p-hi); return length(max(d,0.))+min(max(d.x,d.y),0.); }
+        float rbox(vec2 p,vec2 b){ vec2 d=abs(p)-b; return length(max(d,0.))+min(max(d.x,d.y),0.); }
         vec4 ink(vec2 o){ return texture2D(tx,vec2((8.+(p.x+o.x+h.x)*ts.z/k.y)*ts.x,1.-((g4.x*2.+1.)*ts.z-(p.y+o.y)*ts.z/k.y)*ts.y)); }
-        void main(){ float em=k.y; vec2 q=abs(p)-h+k.x; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-k.x,cov=clamp(.5-sd,0.,1.),sh=.26*exp(-max(sd,0.)/(em*.5))*smoothstep(em*1.6,0.,sd);
-          if(cov<=0.&&k.z>2.5){ vec2 A=vec2(g4.z,-h.y),B=vec2(g4.w,-h.y-g4.y),D=A-B,q=p-B; float L=length(D); D/=L; float y=dot(q,D),x=abs(q.x*D.y-q.y*D.x),w=min(max((x-.7*y)*.82,y-em*.6),max(x-em*.06,max(em*.3-y,y-L-em))),s=clamp(.5-w,0.,1.);                    // a tag's pointer: an arrowhead, on a stem that leans when the panel stands aside
+        vec3 mfilm(vec3 c){ c=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777)*c; c=(c*(c+.0245786)-.000090537)/(c*(.983729*c+.4329510)+.238081); c=clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*c,0.,1.); float l=dot(c,vec3(.2126,.7152,.0722)); c=mix(vec3(l),c,1.16); c=mix(c,c*c*(3.-2.*c),.14); return mix(12.92*c,1.055*pow(max(c,vec3(.0031308)),vec3(1./2.4))-.055,step(.0031308,c)); }
+        void main(){ float em=k.y,rad=k.z>2.5&&k.z<3.5?em*.12:k.x; vec2 q=abs(p)-h+rad; float sd=length(max(q,0.))+min(max(q.x,q.y),0.)-rad,cov=clamp(.5-sd,0.,1.),sh=.26*exp(-max(sd,0.)/(em*.5))*smoothstep(em*1.6,0.,sd);
+          if(cov<=0.&&k.z>2.5&&k.z<3.5){ vec2 A=vec2(g4.z,-h.y),B=vec2(g4.w,-h.y-g4.y),u=p-B; float ey=-h.y-k.x,sw=em*.065,ah=max(max((abs(u.x)-.68*max(u.y,0.))*.82,u.y-em*.58),-u.y);
+            float w=min(ah,min(seg(p,vec2(A.x,A.y+em*.22),vec2(A.x,ey),sw),min(seg(p,vec2(A.x,ey),vec2(B.x,ey),sw),seg(p,vec2(B.x,ey),vec2(B.x,B.y+em*.32),sw)))),s=clamp(.5-w,0.,1.);
             gl_FragColor=vec4(texture2D(tx,vec2(4.*ts.x,1.-(g4.x*2.+1.)*ts.z*ts.y)).rgb*s,s+(1.-s)*max(sh,.42*exp(-max(w,0.)/(em*.16))*step(p.y,-h.y)*smoothstep(em*.7,0.,w)))*k.w; return; }
           if(cov<=0.){ gl_FragColor=vec4(0.,0.,0.,sh*k.w); return; }
           vec2 n=q.x>0.&&q.y>0.?normalize(q)*sign(p):q.x>q.y?vec2(sign(p.x),0.):vec2(0.,sign(p.y)); float d=-sd,b=clamp(1.-d/(em*.85),0.,1.); b*=b;
           vec2 uv=(gl_FragCoord.xy-n*b*em*2.2)/R; vec3 c=(texture2D(t,uv+px*vec2(.5,.5)).rgb+texture2D(t,uv+px*vec2(-.5,.5)).rgb+texture2D(t,uv+px*vec2(.5,-.5)).rgb+texture2D(t,uv-px*vec2(.5,.5)).rgb)*.25;
           float l=dot(c,vec3(.2126,.7152,.0722)); c=max(mix(vec3(l),c,1.4),0.)*mix(.62,.33,smoothstep(.05,.85,l))+vec3(.014,.018,.026)+.045*smoothstep(-h.y,h.y,p.y);
-          float f=dot(n,normalize(vec2(-.5,1.)));  c+=smoothstep(em*.11,0.,d)*(.07+.40*max(f,0.)*max(f,0.)+.13*max(-f,0.));
-          if(k.z>2.5){ vec4 w=(ink(vec2(.125,.375))+ink(vec2(-.375,.125))+ink(vec2(-.125,-.375))+ink(vec2(.375,-.125)))*.25; c=c*(1.-w.a)+w.rgb; }
-          else if(k.z>.5){ float r=h.x,s=length(p),th=mod(-atan(p.x,-p.y)+6.28319,6.28319),x=(th-O)/SW,w=r*.030;
-            if(k.z<1.5){                                                                                         // revs outside, nitro inside, brake and throttle in the gap below
-              float red=step(.885,x); vec3 rv=dial.x>.93?vec3(1.,.23,.16):vec3(1.); c=mix(c,mix(vec3(1.),vec3(1.,.23,.16),red),arc(th,O,O+SW,r*.90,w)*mix(.16,.55,red)); c=mix(c,rv,arc(th,O,O+max(.001,SW*dial.x),r*.90,w));
-              float tk=abs(fract(x*9.+.5)-.5)/9.*SW*s; c=mix(c,vec3(1.),.55*clamp(em*.05-tk+.5,0.,1.)*step(-.002,x)*step(x,1.002)*step(r*.80,s)*step(s,r*.845));
-              c=mix(c,vec3(1.),.12*arc(th,O,O+SW,r*.725,w)); c=mix(c,mix(vec3(.25,.66,1.),vec3(.82,.95,1.),on),arc(th,O,O+max(.001,SW*dial.w),r*.725,w)*step(.004,dial.w));
-              float u=th>3.14159?th-6.28319:th; c=mix(c,vec3(1.),.16*(arc(u,.09,O-.14,r*.90,w)+arc(u,.14-O,-.09,r*.90,w))); c=mix(c,vec3(1.,.30,.24),arc(u,.09,.09+(O-.23)*dial.z,r*.90,w)*step(.02,dial.z)); c=mix(c,vec3(.24,.86,.47),arc(u,-.09-(O-.23)*dial.y,-.09,r*.90,w)*step(.02,dial.y));
-            } else { float ln=min(abs(p.x),abs(p.y)); c=mix(c,vec3(1.),.16*(clamp(1.-ln,0.,1.)*step(s,r*.80)+clamp(1.-abs(s-r*.40),0.,1.)+clamp(1.-abs(s-r*.80),0.,1.))); c=mix(c,vec3(1.),clamp(r*.115-length(p-g*r*.40)+.5,0.,1.)); } }
+          float f=dot(n,normalize(vec2(-.5,1.))); c+=smoothstep(em*.11,0.,d)*(.07+.40*max(f,0.)*max(f,0.)+.13*max(-f,0.));
+          if(k.z>3.5){ float pad=em*.22,bar=em*1.9; vec2 lo=vec2(-h.x+pad,-h.y+bar),hi=vec2(h.x-pad,h.y-pad),mu=(p-lo)/(hi-lo);
+            if(mu.x>=0.&&mu.x<=1.&&mu.y>=0.&&mu.y<=1.){ vec3 mc=mfilm(texture2D(mr,vec2(1.-mu.x,mu.y)).rgb*mg); float vig=1.-dot((mu-.5)*vec2(1.,1.35),(mu-.5)*vec2(1.,1.35))*.28; c=mc*vig; }
+            if(mwarn>.01){ float ed=smoothstep(em*.24,0.,d); c=mix(c,HOT,ed*.9*mwarn); } }
+          else if(k.z>2.5){ vec4 w=(ink(vec2(.125,.375))+ink(vec2(-.375,.125))+ink(vec2(-.125,-.375))+ink(vec2(.375,-.125)))*.25; c=c*(1.-w.a)+w.rgb; }
+          else if(k.z>.5){ vec2 qe=p/em,He=h/em; float ft=He.y-qe.y,fb=qe.y+He.y,pxe=1./em;
+            if(k.z<1.5){                                                                                         // drive cluster: segmented RPM strip, throttle/brake/nitro bars, dividers
+              float w=2.*He.x-1.8,rx=(qe.x+He.x-.9)/max(w,.1);
+              if(rx>=0.&&rx<=1.&&ft>=.65&&ft<=1.65){ float cell=fract(rx*28.),idx=floor(rx*28.)/28.,top=mix(1.08,.68,smoothstep(0.,.75,idx));
+                if(ft>=top&&cell<.76){ float hot=step(.78,idx),lit=step(idx,dial.x-.005); vec3 rc=mix(vec3(1.),HOT,max(hot,step(.94,dial.x))); c=mix(c,rc,mix(mix(.13,.28,hot),1.,lit)); } }
+              if(abs(qe.x)<He.x-.9){ c=mix(c,vec3(1.),.12*clamp(1.-abs(fb-4.15)/pxe,0.,1.)); c=mix(c,vec3(1.),.12*clamp(1.-abs(fb-2.08)/pxe,0.,1.)); }
+              if(rx>=0.&&rx<=1.&&fb>=2.48&&fb<=2.92){ float bg=.14;
+                if(rx<=.31){ float u=rx/.31; c=mix(c,vec3(1.),u<dial.y?.95:bg); }
+                else if(rx>=.345&&rx<=.655){ float u=(rx-.345)/.31; c=mix(c,u<dial.z?HOT:vec3(1.),u<dial.z?.95:bg); }
+                else if(rx>=.69){ float u=(rx-.69)/.31; vec3 nc=mix(vec3(1.),HOT,.35+.65*on); c=mix(c,u<dial.w?nc:vec3(1.),u<dial.w?.95:bg); } }
+              if(ft<.14&&abs(qe.x)<He.x){ c=mix(c,HOT,max(.35,on*.65+step(.93,dial.x)*.65)); }
+            } else {                                                                                             // chassis module: 4-wheel tyre load/slip diagram + G-force reticle
+              if(abs(qe.x)<He.x-.85){ c=mix(c,vec3(1.),.12*(clamp(1.-abs(ft-2.05)/pxe,0.,1.)+clamp(1.-abs(fb-2.05)/pxe,0.,1.))); }
+              c=mix(c,vec3(1.),.10*clamp(1.-abs(qe.x-.15)/pxe,0.,1.)*step(abs(qe.y),3.1));
+              vec2 tc=vec2(-3.05,0.); float sk=min(seg(qe,tc+vec2(0.,-1.8),tc+vec2(0.,1.8),.05),min(seg(qe,tc+vec2(-1.45,1.75),tc+vec2(1.45,1.75),.05),seg(qe,tc+vec2(-1.45,-1.75),tc+vec2(1.45,-1.75),.05)));
+              c=mix(c,vec3(1.),.18*clamp(.5-sk/pxe,0.,1.));
+              vec2 ch=qe-(tc+vec2(0.,2.55)); float nv=max(abs(ch.x)+ch.y*.9-.34,-ch.y-.18); c=mix(c,HOT,.75*clamp(.5-nv/pxe,0.,1.));
+              for(int i=0;i<4;i++){ vec2 wp=tc+vec2(i==0||i==2?-1.55:1.55,i<2?1.75:-1.75),th=vec2(.52,1.06),lp=qe-wp; float td=rbox(lp,th);
+                if(td<pxe*1.5){ float ld=i==0?wl.x:i==1?wl.y:i==2?wl.z:wl.w,sl=i==0?ws.x:i==1?ws.y:i==2?ws.z:ws.w;
+                  vec3 wc=mix(vec3(.95,.96,.98),HOT,smoothstep(.08,.75,sl)); float edge=clamp(1.-abs(td)/pxe,0.,1.),inb=clamp(.5-td/pxe,0.,1.);
+                  float fill=step(lp.y,-th.y+2.*th.y*ld); c=mix(c,wc,inb*(.11+.84*fill)); c=mix(c,mix(vec3(1.),HOT,smoothstep(.15,.75,sl)),edge*.48); } }
+              vec2 gc=vec2(3.35,0.),gp=qe-gc; float gr=length(gp),R2=2.35,R1=1.175;
+              float cr=clamp(1.-min(abs(gp.x),abs(gp.y))/pxe,0.,1.)*step(gr,R2);
+              float rg=clamp(1.-abs(gr-R1)/pxe,0.,1.)+clamp(1.-abs(gr-R2)/pxe,0.,1.);
+              c=mix(c,vec3(1.),.18*min(1.,cr+rg));
+              vec2 gv=g*R1; float gln=length(gv); if(gln>R2-.18) gv*=(R2-.18)/gln;
+              float lvec=seg(gp,vec2(0.),gv,.03); c=mix(c,HOT,.45*clamp(.5-lvec/pxe,0.,1.));
+              float dotd=rbox(gp-gv,vec2(.22)); vec3 dc=mix(vec3(1.),HOT,smoothstep(.9,1.5,length(g))); c=mix(c,dc,clamp(.5-dotd/pxe,0.,1.));
+            } }
           c+=(fract(52.98292*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5)/200.; float a=cov+(1.-cov)*sh; gl_FragColor=vec4(c*cov,a)*k.w; }` })); m.frustumCulled = false;
     this.scene = new THREE.Scene(); this.scene.add(m); this.max = max; this.el = [...document.querySelectorAll('[data-glass]')]; const o = new ResizeObserver(() => this.stale = true); for (const e of this.el) o.observe(e); new MutationObserver(l => { if (l.some(m => (m.oldValue === null) === m.target.hidden)) this.stale = true; }).observe(document.body, { attributes: true, attributeOldValue: true, attributeFilter: ['hidden'], subtree: true }); this.stale = true;                       // hiding what is hidden already also counts as a mutation, and the race does that every frame
   }
   layout(W, H) {                                                                                               // reads the page only after something changed size or was shown
-    this.stale = false; const s = W / innerWidth; let n = TAGS; this.em = parseFloat(getComputedStyle(document.body).fontSize) * s; this.clear = [document.getElementById('map'), ...this.el].map(e => e.getBoundingClientRect()).filter(r => r.width >= 4).map(r => [(r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s]); for (const e of this.el) { const r = e.getBoundingClientRect(); if (r.width < 4 || n === this.max) continue; const em = parseFloat(getComputedStyle(e).fontSize) * s, k = e.dataset.glass, round = k === 'dial' ? 1 : k === 'force' ? 2 : 0; this.a.setXYZW(n, (r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s); this.b.setXYZW(n++, round ? r.width / 2 * s : Math.min(parseFloat(k) * em, r.height / 2 * s), em, round, 1); }
+    this.stale = false; const s = W / innerWidth; let n = TAGS; this.em = parseFloat(getComputedStyle(document.body).fontSize) * s; this.clear = [document.getElementById('map'), ...this.el].map(e => e.getBoundingClientRect()).filter(r => r.width >= 4).map(r => [(r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s]); for (const e of this.el) { const r = e.getBoundingClientRect(); if (r.width < 4 || n === this.max) continue; const em = parseFloat(getComputedStyle(e).fontSize) * s, k = e.dataset.glass, round = k === 'dial' ? 1 : k === 'force' ? 2 : k === 'mirror' ? 4 : 0; this.a.setXYZW(n, (r.left + r.width / 2) * s, H - (r.top + r.height / 2) * s, r.width / 2 * s, r.height / 2 * s); this.b.setXYZW(n++, round ? 0 : Math.min(parseFloat(k) * em, r.height / 2 * s), em, round, 1); }
     this.g.instanceCount = n; this.a.needsUpdate = this.b.needsUpdate = true; this.u.R.value.set(W, H);
   }
   // Emblem and name of every car, one row each, at twice the size they are shown; the first eight pixels of a row hold the driver's colour for the pointer
@@ -70,15 +98,19 @@ export class Glass {
       if (row.includes(t)) t.p = Math.min(1, t.p + dt * 5);
     } this.row = row;
     while (row.length && !this.fan(row, W, H)) { const t = tag.findLast(t => row.includes(t)); t.out = true; t.wait = 1.5; t.a = Math.max(0, t.a - dt * 10); row = row.filter(q => q !== t); }                                                       // no room for all: the farthest goes without
-    const goal = row.map(t => this.at(t, .12)); for (let i = 0; i < goal.length; i++) for (let j = i + 1; j < goal.length; j++) if (clash(goal[i], goal[j])) { const t = tag.findLast(t => t === row[i] || t === row[j]); t.out = true; }                       // two cars have changed sides: the farther one's tag moves over
-    const pull = Math.exp(-dt * 11), glide = (t, k, to) => { const d = t[k] - to, v = (t['v' + k] + 11 * d) * dt; t['v' + k] = (t['v' + k] - 11 * v) * pull; t[k] = to + (d + v) * pull; }, shown = []; for (const t of tag) {
-      const slot = t.i - 1; if (!this.row.includes(t)) { b.setW(slot, 0); continue; } const { e, hw: w, hh: h } = t; if (t.fresh) { t.fresh = false; t.x = t.gx ?? t.X; t.y = t.gy ?? t.Y; t.vx = t.vy = 0; } else { t.x += n ? sx / n : 0; t.y += n ? sy / n : 0; if (row.includes(t)) { glide(t, 'x', t.gx); glide(t, 'y', t.gy); } }      // moves with the picture and glides to its place at the same pace as the others, which keeps them apart
+    const goal = row.map(t => this.at(t, .12)); route(goal); for (let i = 0; i < goal.length; i++) for (let j = i + 1; j < goal.length; j++) if (clash(goal[i], goal[j])) { const t = tag.findLast(t => t === row[i] || t === row[j]); t.out = true; }                       // two cars have changed sides: the farther one's tag moves over
+    const pull = Math.exp(-dt * 11), glide = (t, k, to) => { const d = t[k] - to, v = (t['v' + k] + 11 * d) * dt; t['v' + k] = (t['v' + k] - 11 * v) * pull; t[k] = to + (d + v) * pull; };
+    for (const t of this.row) {
+      const { e, hw: w, hh: h } = t; if (t.fresh) { t.fresh = false; t.x = t.gx ?? t.X; t.y = t.gy ?? t.Y; t.vx = t.vy = 0; } else { t.x += n ? sx / n : 0; t.y += n ? sy / n : 0; if (row.includes(t)) { glide(t, 'x', t.gx); glide(t, 'y', t.gy); } }      // moves with the picture and glides to its place at the same pace as the others, which keeps them apart
       t.y = Math.max(t.y, t.Y + e * .6 + h); t.tip = clamp(t.x, t.X - t.lean, t.X + t.lean); t.sx = clamp(t.tip, t.x - w + e * .7, t.x + w - e * .7); t.sy = t.y - h;
+    }
+    route(this.row); const shown = []; for (const t of tag) {
+      const slot = t.i - 1; if (!this.row.includes(t)) { b.setW(slot, 0); continue; } const { e, hw: w, hh: h } = t;
       let room = Math.min(smooth(0, e * .5, Math.min(t.x - w, W - t.x - w)), smooth(0, e * .5, H - t.y - h)), hit = false; for (const [cx, cy, cw, ch] of this.clear) room = Math.min(room, smooth(0, e * .5, Math.max(Math.abs(t.x - cx) - cw - w, Math.abs(t.y - cy) - ch - h)));      // gone before it would slide under the race display
       for (const r of this.cars) if (r) room = Math.min(room, smooth(-e * .5, 0, Math.max(r[0] - t.x - w, t.x - w - r[1], r[2] - t.y - h, t.y - h - r[3])));
       for (const q of shown) { const m = Math.max(e, q.e), gap = Math.max(Math.abs(t.x - q.x) - w - q.hw, Math.abs(t.y - q.y) - h - q.hh); room = Math.min(room, smooth(m, m * 1.15, gap)); if (clash(t, q)) hit = true; }
       t.stuck = hit || room < .1 ? t.stuck + dt : 0; if (t.stuck > 1.3) { t.out = true; t.wait = .4; } t.a = clamp(hit || t.out || !row.includes(t) ? 0 : t.want * room * smooth(0, 1, t.p), t.a - dt * 14, t.a + dt * 5); t.a = Math.min(t.a, room); if (t.a > 0) shown.push(t);
-      a.setXYZW(slot, t.x, t.y, w, h); b.setXYZW(slot, e * .35, e, 3, t.a); c.setXYZW(slot, t.i, t.sy - t.Y, t.sx - t.x, t.tip - t.x);
+      a.setXYZW(slot, t.x, t.y, w, h); b.setXYZW(slot, t.sy - t.ey, e, 3, t.a); c.setXYZW(slot, t.i, t.sy - t.Y, t.sx - t.x, t.tip - t.x);
     } a.needsUpdate = b.needsUpdate = c.needsUpdate = true;
   }
   // A tag as it will stand; early: how far, in letters, the tip leans back to its car's middle, so a change of sides is noticed just before two lines touch
@@ -87,7 +119,7 @@ export class Glass {
   best(row, t, W, H) {
     const two = this.two; let least = 1e9, out = null;
     for (let k = 0; k <= row.length; k++) {
-      const l = row.toSpliced(k, 0, t), gx = l.map(q => [q.gx, q.gy]), fits = this.fan(l, W, H); let sum = fits ? 0 : 1e6; const at = l.map(q => this.at(q, .5));
+      const l = row.toSpliced(k, 0, t), gx = l.map(q => [q.gx, q.gy]), fits = this.fan(l, W, H); let sum = fits ? 0 : 1e6; const at = l.map(q => this.at(q, .5)); route(at);
       at.forEach((q, i) => { sum += Math.abs(q.x - q.X); for (const r of at.slice(i + 1)) if (clash(q, r)) sum += 1e4; }); l.forEach((q, i) => { [q.gx, q.gy] = gx[i]; }); this.two = two; if (sum < least) { least = sum; out = l; }
     } return out;
   }
@@ -102,9 +134,13 @@ export class Glass {
       let i = 0; for (const s of heap) for (let j = 0; j < s.n; j++, i++) list[i].nx = clamp(s.v, lo[i], hi[i]) + off[i]; return true;
     };
     const lay = t => { const tip = clamp(t.nx, t.X - t.lean, t.X + t.lean), sx = clamp(tip, t.nx - t.hw + t.e * .7, t.nx + t.hw - t.e * .7); return [Math.min(tip, sx), Math.max(tip, sx)]; };
-    // Over every car the panel would cover, and high enough for a slanting line; neighbours stand level
+    // Over every car the panel would cover, and high enough for nested right-angled elbows; neighbours stand level
     const rise = list => {
-      for (const t of list) { const own = t.Y + t.e * .6 + t.hh, [l, r] = lay(t); t.ny = own; for (const q of this.cars) if (q && q[3] > own - t.hh * 2 - t.e * .6) t.ny = Math.max(t.ny, own + Math.max(0, q[3] + t.e * .5 + t.hh - own) * smooth(t.e * 1.5, 0, Math.max(q[0] - t.nx - t.hw, t.nx - t.hw - q[1]))); t.ny += t.e * 2 * smooth(0, t.e * 3, r - l); }
+      const spans = list.map(t => { const tip = clamp(t.nx, t.X - t.lean, t.X + t.lean), sx = clamp(tip, t.nx - t.hw + t.e * .7, t.nx + t.hw - t.e * .7); return { sx, tip, jog: Math.abs(tip - sx) > t.e * .12 }; });
+      list.forEach((t, i) => { const own = t.Y + t.e * .6 + t.hh, sp = spans[i], dx = Math.abs(sp.tip - sp.sx); let tier = sp.jog ? 1 : 0;
+        if (sp.jog) list.forEach((q, j) => { if (j === i || !spans[j].jog) return; if (sp.tip > sp.sx && j < i && sp.sx <= spans[j].tip + t.e * .5) tier++; if (sp.tip < sp.sx && j > i && sp.sx >= spans[j].tip - t.e * .5) tier++; });
+        t.ny = own; for (const q of this.cars) if (q && q[3] > own - t.hh * 2 - t.e * .6) t.ny = Math.max(t.ny, own + Math.max(0, q[3] + t.e * .5 + t.hh - own) * smooth(t.e * 1.5, 0, Math.max(q[0] - t.nx - t.hw, t.nx - t.hw - q[1])));
+        t.ny += Math.max(t.e * 2 * smooth(0, t.e * 3, dx), tier ? (.6 + tier * .5) * t.e : 0); });
       for (const d of [1, -1]) for (let i = d > 0 ? 1 : list.length - 2; i >= 0 && i < list.length; i += d) { const t = list[i], q = list[i - d]; t.ny = Math.max(t.ny, lerp(t.ny, q.ny, smooth(g * 3, g * 1.05, Math.abs(t.nx - q.nx) - t.hw - q.hw))); }
     };
     const one = line(row, this.two ? g * 2 : 0); if (one) { this.two = false; rise(row); }
@@ -116,10 +152,22 @@ export class Glass {
     for (const t of row) { t.gx = t.nx; t.gy = t.ny; } return true;
   }
 }
-// Do two pointer lines cross, and does the line of one tag run through the panel of another
-const turn = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), cross = (ax, ay, bx, by, cx, cy, dx, dy) => turn(ax, ay, bx, by, cx, cy) * turn(ax, ay, bx, by, dx, dy) < 0 && turn(cx, cy, dx, dy, ax, ay) * turn(cx, cy, dx, dy, bx, by) < 0;
-const through = (t, q) => { const x = q.hw + q.e * .15, y = q.hh + q.e * .15; return Math.max(t.sy, t.Y) > q.y - y && Math.min(t.sy, t.Y) < q.y + y && (cross(t.sx, t.sy, t.tip, t.Y, q.x - x, q.y - y, q.x + x, q.y + y) || cross(t.sx, t.sy, t.tip, t.Y, q.x - x, q.y + y, q.x + x, q.y - y)); };
-const clash = (t, q) => cross(t.sx, t.sy, t.tip, t.Y, q.sx, q.sy, q.tip, q.Y) || through(t, q) || through(q, t);
+// Orthogonal pointer routing (vertical + horizontal + vertical, right-angled elbows) so neighbouring stems never cross or lie on each other
+function route(list) {
+  for (let i = 1; i < list.length; i++) { const a = list[i - 1], b = list[i], sep = Math.max(a.e, b.e) * .45; if (b.tip - a.tip < sep) { const m = (a.tip + b.tip) * .5; a.tip = clamp(m - sep * .5, a.X - a.lean, a.X + a.lean); b.tip = clamp(Math.max(m + sep * .5, a.tip + sep), b.X - b.lean, b.X + b.lean); a.sx = clamp(a.tip, a.x - a.hw + a.e * .7, a.x + a.hw - a.e * .7); b.sx = clamp(b.tip, b.x - b.hw + b.e * .7, b.x + b.hw - b.e * .7); } }
+  const R = [], L = [];
+  for (const t of list) { if (Math.abs(t.tip - t.sx) <= t.e * .12) { t.sx = t.tip; t.ey = (t.sy + t.Y) * .5; } else if (t.tip > t.sx) R.push(t); else L.push(t); }
+  const place = (arr, dir) => {
+    for (let j = 0; j < arr.length; j++) { let lo = arr[j].Y + arr[j].e * .75; for (let i = 0; i < j; i++) if (dir > 0 ? arr[j].sx <= arr[i].tip + arr[j].e * .5 : arr[j].sx >= arr[i].tip - arr[j].e * .5) lo = Math.max(lo, arr[i]._lo + Math.max(arr[i].e, arr[j].e) * .44); arr[j]._lo = lo; }
+    for (let j = arr.length - 1; j >= 0; j--) { let hi = arr[j].sy - arr[j].e * .32; for (let m = j + 1; m < arr.length; m++) if (dir > 0 ? arr[m].sx <= arr[j].tip + arr[j].e * .5 : arr[m].sx >= arr[j].tip - arr[j].e * .5) hi = Math.min(hi, arr[m]._hi - Math.max(arr[m].e, arr[j].e) * .44); arr[j]._hi = hi; }
+    for (let j = arr.length - 1; j >= 0; j--) { let top = arr[j].sy - arr[j].e * .32; for (let m = j + 1; m < arr.length; m++) if (dir > 0 ? arr[m].sx <= arr[j].tip + arr[j].e * .5 : arr[m].sx >= arr[j].tip - arr[j].e * .5) top = Math.min(top, arr[m].ey - Math.max(arr[m].e, arr[j].e) * .44); arr[j].ey = clamp((arr[j]._lo + Math.min(arr[j]._hi, top)) * .5, arr[j]._lo, Math.max(arr[j]._lo, top)); }
+  };
+  place(R, 1); place(L.reverse(), -1);
+}
+const segs = t => Math.abs(t.sx - t.tip) <= t.e * .12 ? [[t.sx, t.sy, t.sx, t.Y]] : [[t.sx, t.sy, t.sx, t.ey], [t.sx, t.ey, t.tip, t.ey], [t.tip, t.ey, t.tip, t.Y]];
+const hitSeg = (a, b, m) => Math.max(Math.min(a[0], a[2]), Math.min(b[0], b[2])) <= Math.min(Math.max(a[0], a[2]), Math.max(b[0], b[2])) + m && Math.max(Math.min(a[1], a[3]), Math.min(b[1], b[3])) <= Math.min(Math.max(a[1], a[3]), Math.max(b[1], b[3])) + m;
+const through = (t, q) => { const x = q.hw + q.e * .15, y = q.hh + q.e * .15; return segs(t).some(s => Math.max(s[0], s[2]) > q.x - x && Math.min(s[0], s[2]) < q.x + x && Math.max(s[1], s[3]) > q.y - y && Math.min(s[1], s[3]) < q.y + y); };
+const clash = (t, q) => { const m = Math.max(t.e, q.e) * .18; return segs(t).some(a => segs(q).some(b => hitSeg(a, b, m))) || through(t, q) || through(q, t); };
 
 // Lamps and rear lights are bars thinner than a pixel from a few dozen metres on, and would blink. So each is also drawn here as a bar that keeps its direction but never gets thinner than two pixels, only fainter.
 export class Bars {
@@ -150,12 +198,13 @@ export class Shafts {
   }
 }
 
-const at = new THREE.Vector3;
+const at = new THREE.Vector3, mf = new THREE.Vector3, mu = new THREE.Vector3, ml = new THREE.Vector3;
 
 export class Post {
   constructor(renderer, cars) {
     this.r = renderer; this.scene = new THREE.Scene(); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.quad.frustumCulled = false; this.scene.add(this.quad);
     this.main = new RT(4, 4, HDR); this.main.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType); this.mips = Array.from({ length: 4 }, () => new RT(4, 4, { ...HDR, depthBuffer: false }));
+    this.mirror = new RT(224, 68, { ...HDR, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }); this.mcam = new THREE.PerspectiveCamera(38, 224 / 68, .6, 125); this.mTick = 0; this.mWas = false; this.mOff = false;
     const mk = (fs, u, o) => new ShaderMaterial({ vertexShader: VS, fragmentShader: fs, uniforms: u, depthTest: false, depthWrite: false, ...o });
     this.down = mk(`varying vec2 v; uniform sampler2D t; uniform vec2 px; uniform float first; vec3 s(vec2 o){ return min(texture2D(t,v+o*px).rgb,vec3(40.)); }
       void main(){ vec3 c=(s(vec2(-1,-1))+s(vec2(1,-1))+s(vec2(-1,1))+s(vec2(1,1)))*.125+s(vec2(0))*.5; if(first>.5){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(.9,2.6,l)/(1.+l*.05); } gl_FragColor=vec4(c,1.); }`, { t: { value: null }, px: { value: new Vector2 }, first: { value: 0 } });
@@ -212,17 +261,25 @@ export class Post {
   gain(v) { this.fin.uniforms.gain.value.copy(v); }
   size(w, h) { U.uPx.value = h; this.main.setSize(w, h); this.flat.setSize(w, h); this.past.forEach(m => m.setSize(w, h)); this.calm.uniforms.px.value.set(1 / w, 1 / h); this.calm.uniforms.keep.value = 0; this.up.uniforms.px.value.set(1 / w, 1 / h); this.mips.forEach((m, i) => m.setSize(Math.max(2, w >> i + 2), Math.max(2, h >> i + 2))); this.fin.uniforms.res.value.set(w, h); this.soft.forEach((m, i) => m.setSize(Math.max(2, w >> (i ? 3 : 2)), Math.max(2, h >> (i ? 3 : 2)))); if (this.glass) this.glass.stale = true; }
   pass(m, target, clear = true) { this.quad.material = m; this.r.setRenderTarget(target); this.r.autoClear = clear; this.r.render(this.scene, this.cam); this.r.autoClear = true; }
-  render(scene, cam, roots, dt, blur) {
+  render(scene, cam, roots, dt, blur, rear = null) {
     const { r, mips, down, upM, fin, calm } = this, u = fin.uniforms, c = calm.uniforms, P = cam.projectionMatrix.elements, n = this.tick++ % 8 + 1, [x, y] = [P[8], P[9]], halton = b => { let f = 1, q = 0; for (let i = n; i; i = i / b | 0) q += (f /= b) * (i % b); return q - .5; };
     this.vp.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); u.inv.value.copy(this.vp).invert(); u.prev.value = this.prev; u.eye.value.setFromMatrixPosition(cam.matrixWorld);
     roots.forEach((o, i) => { u.ci.value[i].copy(o.matrixWorld).invert(); u.cm.value[i].multiplyMatrices(this.last[i], u.ci.value[i]); u.cc.value[i].setFromMatrixPosition(o.matrixWorld);
       const e = u.ci.value[i].elements; u.cg.value[i].fromArray(o.userData.wheels.map(w => e[1] * w.x + e[5] * w.h + e[9] * w.z + e[13])); });                                                    // road height under each wheel, seen from the car: what lies below is ground, not car
     c.jit.value.set(halton(2), halton(3)); P[8] += 2 * c.jit.value.x * c.px.value.x; P[9] += 2 * c.jit.value.y * c.px.value.y; r.setRenderTarget(this.main); r.render(scene, cam); P[8] = x; P[9] = y;
+    if (rear && !this.mOff) {
+      if (!this.mWas || (this.mTick++ & 1) === 0) {
+        const mc = this.mcam, sm = r.shadowMap.autoUpdate, oldPx = U.uPx.value, vis = roots[0].visible;
+        mf.set(0, 0, 1).applyQuaternion(rear.q); mu.set(0, 1, 0).applyQuaternion(rear.q); mc.position.copy(rear.p).addScaledVector(mu, 1.32).addScaledVector(mf, -.2); ml.copy(mc.position).addScaledVector(mf, -25); ml.y -= .35; mc.up.set(0, 1, 0); mc.lookAt(ml); mc.updateMatrixWorld();
+        r.shadowMap.autoUpdate = false; U.uPx.value = 68; roots[0].visible = false; r.setRenderTarget(this.mirror); r.render(scene, mc); roots[0].visible = vis; U.uPx.value = oldPx; r.shadowMap.autoUpdate = sm;
+      }
+      this.mWas = true;
+    } else this.mWas = false;
     const [now, was] = this.past; this.past.reverse(); c.h.value = was.texture; this.pass(calm, now); c.keep.value = 1; u.t.value = now.texture;
     let src = now; down.uniforms.first.value = 1; for (const m of mips) { down.uniforms.t.value = src.texture; down.uniforms.px.value.set(1 / src.width, 1 / src.height); this.pass(down, m); down.uniforms.first.value = 0; src = m; }
     for (let i = mips.length - 1; i > 0; i--) { upM.uniforms.t.value = mips[i].texture; upM.uniforms.px.value.set(1 / mips[i].width, 1 / mips[i].height); this.pass(upM, mips[i - 1], false); }
     u.shut.value = blur ? Math.min(1, .55 / 60 / Math.max(dt, .004)) : 0; this.pass(fin, this.flat); this.pass(this.up, null);
-    const G = this.glass; if (G) { if (G.busy) { const [to, old] = this.seen; this.seen.reverse(); this.look.uniforms.o.value = old.texture; this.look.uniforms.dt.value = dt; this.pass(this.look, to); G.u.see.value = to.texture; } const C = r.domElement; if (G.stale) G.layout(C.width, C.height); if (G.g.instanceCount) { let s = this.flat; this.soft.forEach((m, i) => { const f = this.frost.uniforms; f.t.value = s.texture; f.px.value.set((i ? 1.5 : 2) / s.width, (i ? 1.5 : 2) / s.height); this.pass(this.frost, m); s = m; }); G.u.t.value = s.texture; G.u.px.value.set(1 / s.width, 1 / s.height); r.setRenderTarget(null); r.autoClear = false; r.render(G.scene, this.cam); r.autoClear = true; } }
+    const G = this.glass; if (G) { G.u.mr.value = this.mirror.texture; G.u.mg.value.copy(u.gain.value); if (G.busy) { const [to, old] = this.seen; this.seen.reverse(); this.look.uniforms.o.value = old.texture; this.look.uniforms.dt.value = dt; this.pass(this.look, to); G.u.see.value = to.texture; } const C = r.domElement; if (G.stale) G.layout(C.width, C.height); if (G.g.instanceCount) { let s = this.flat; this.soft.forEach((m, i) => { const f = this.frost.uniforms; f.t.value = s.texture; f.px.value.set((i ? 1.5 : 2) / s.width, (i ? 1.5 : 2) / s.height); this.pass(this.frost, m); s = m; }); G.u.t.value = s.texture; G.u.px.value.set(1 / s.width, 1 / s.height); r.setRenderTarget(null); r.autoClear = false; r.render(G.scene, this.cam); r.autoClear = true; } }
     this.prev.copy(this.vp); roots.forEach((o, i) => this.last[i].copy(o.matrixWorld));
   }
 }
@@ -232,7 +289,7 @@ export class Smoke {
   constructor(scene, n = 700) {
     this.n = n; this.i = 0; this.d = new Float32Array(n * 6); this.life = new Float32Array(n); this.max = new Float32Array(n).fill(1); this.vel = new Float32Array(n * 3); this.base = new Float32Array(n * 2);
     const g = this.g = new THREE.BufferGeometry(); this.pos = new THREE.BufferAttribute(new Float32Array(n * 3), 3); this.col = new THREE.BufferAttribute(new Float32Array(n * 4), 4); this.sz = new THREE.BufferAttribute(new Float32Array(n * 2), 2); g.setAttribute('position', this.pos); g.setAttribute('col', this.col); g.setAttribute('sz', this.sz);
-    const m = this.m = new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: { value: puff() }, h: { value: 900 } }, vertexShader: 'attribute vec4 col; attribute vec2 sz; varying vec4 c; varying float r; uniform float h; void main(){ c=col; r=sz.y; vec4 p=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*p; c.a*=smoothstep(.8,3.,-p.z); gl_PointSize=min(900.,sz.x*h/max(.5,-p.z)); }', fragmentShader: 'varying vec4 c; varying float r; uniform sampler2D t; void main(){ vec2 p=gl_PointCoord-.5; p=mat2(cos(r),-sin(r),sin(r),cos(r))*p*1.3+.5; float a=texture2D(t,p).a; vec2 q=abs(p-.5); if(max(q.x,q.y)>.5) discard; gl_FragColor=vec4(c.rgb*(.75+.4*a),a*c.a); }' });
+    const m = this.m = new ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { t: { value: puff() }, h: U.uPx }, vertexShader: 'attribute vec4 col; attribute vec2 sz; varying vec4 c; varying float r; uniform float h; void main(){ c=col; r=sz.y; vec4 p=modelViewMatrix*vec4(position,1.); gl_Position=projectionMatrix*p; c.a*=smoothstep(.8,3.,-p.z); gl_PointSize=min(h,sz.x*h*.5*projectionMatrix[1][1]/max(.5,-p.z)); }', fragmentShader: 'varying vec4 c; varying float r; uniform sampler2D t; void main(){ vec2 p=gl_PointCoord-.5; p=mat2(cos(r),-sin(r),sin(r),cos(r))*p*1.3+.5; float a=texture2D(t,p).a; vec2 q=abs(p-.5); if(max(q.x,q.y)>.5) discard; gl_FragColor=vec4(c.rgb*(.75+.4*a),a*c.a); }' });
     const p = new THREE.Points(g, m); p.frustumCulled = false; p.renderOrder = 5; scene.add(p);
   }
   emit(x, y, z, vx, vy, vz, size, life, a, r, g, b) { const i = this.i = (this.i + 1) % this.n; this.pos.setXYZ(i, x, y, z); this.vel.set([vx, vy, vz], i * 3); this.life[i] = this.max[i] = life; this.base.set([size, a], i * 2); this.col.setXYZW(i, r, g, b, a); this.sz.setXY(i, size, Math.random() * 6.3); }
@@ -257,4 +314,23 @@ export class Skids {
     const l = Math.hypot(vx, vz) || 1, x = -vz / l * .13, z = vx / l * .13, y = w.h + .012, c = [w.x + x, y, w.z + z, w.x - x, y, w.z - z, a]; if (!o) { this.last.set(key, { on: true, c }); return; }
     if (o.on) { if (Math.hypot(w.x - (o.c[0] + o.c[3]) / 2, w.z - (o.c[2] + o.c[5]) / 2) < .28) return; const i = this.i = (this.i + 1) % this.n; this.p.array.set([...o.c.slice(0, 6), ...c.slice(0, 6)], i * 12); for (let k = 0; k < 4; k++) this.c.setXYZW(i * 4 + k, .006, .006, .007, k < 2 ? o.c[6] : a); this.p.addUpdateRange(i * 12, 12); this.c.addUpdateRange(i * 16, 16); this.p.needsUpdate = this.c.needsUpdate = true; } o.on = true; o.c = c;
   }
+}
+
+// The start line lights up as you come round to it: a sheet of light across the road, orange for a lap, white with a chequered foot for the finish
+export class StartLine {
+  constructor(scene, T) {
+    const w = T.halfAt(T.startS) + EDGE - .15, a = T.point(T.startS, -w, new V3()), b = T.point(T.startS, w, new V3()), along = new V3(T.tx[0], 0, T.tz[0]), p = [], uv = [], i = Math.floor(T.startS / T.ds); along.set(T.tx[i], 0, T.tz[i]);
+    const quad = (q, k) => { for (const [c, x, y] of [[q[0], -1, 0], [q[1], 1, 0], [q[2], -1, 1], [q[2], -1, 1], [q[1], 1, 0], [q[3], 1, 1]]) { p.push(c.x, c.y, c.z); uv.push(x * w, y, k); } }, up = (v, h, d = 0) => v.clone().addScaledVector(along, d).setY(v.y + h);
+    quad([up(a, .05), up(b, .05), up(a, 5.4), up(b, 5.4)], 0); quad([up(a, .05, -1.6), up(b, .05, -1.6), up(a, .05, 1.6), up(b, .05, 1.6)], 1);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('at', new THREE.Float32BufferAttribute(uv, 3));
+    this.m = new ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { a: { value: 0 }, end: { value: 0 }, t: { value: 0 }, w: { value: w }, uNight: U.uNight }, vertexShader: 'attribute vec3 at; varying vec3 v; void main(){ v=at; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `varying vec3 v; uniform float a,end,t,w,uNight;
+        void main(){ float x=v.x, y=v.y, side=smoothstep(.35,.0,w-abs(x)), l;
+          if(v.z>.5){ float d=abs(y-.5)*2.; l=(1.-d)*(1.-d)*1.5+smoothstep(.12,.0,d)*2.; }
+          else { float ray=.55+.25*sin(x*2.3+t*1.7)+.2*sin(x*5.1-t*2.6), chk=mod(floor(x/.6)+floor(y*5.4/.6),2.); l=exp(-y*2.4)*ray*1.1+side*(1.-y*.7)*2.2+smoothstep(.035,.0,y)*2.+end*chk*step(y,.222)*1.5; }
+          gl_FragColor=vec4(mix(vec3(1.,.27,.05),vec3(1.,.96,.88),end)*l*a*mix(2.6,1.3,uNight),1.); }` });
+    this.o = new THREE.Mesh(g, this.m); this.o.renderOrder = 4; this.o.visible = false; scene.add(this.o);
+  }
+  // metres still to go to the line, seconds since you last crossed it, is this the last lap, clock, and whether you have finished
+  update(left, since, last, t, done) { const u = this.m.uniforms, k = done ? Math.exp(-Math.max(0, since - 4) * .5) : Math.max(1 - THREE.MathUtils.smoothstep(left, 180, 520), since < 6 && left < 1e8 ? Math.exp(-since) : 0) * (left < 1e8); u.a.value = k; u.t.value = t; if (left < 600 || done) u.end.value = +last; this.o.visible = k > .01; }
 }

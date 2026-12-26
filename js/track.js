@@ -79,7 +79,8 @@ export function buildTrack() {
       if (da < bd && da <= db) { i = a; bd = da; } else if (db < bd) { i = b; bd = db; } else break;
     }
     const t = (x - px[i]) * tx[i] + (z - pz[i]) * tz[i], j = t >= 0 ? (i + 1) % n : (i + n - 1) % n, f = Math.min(1, Math.abs(t) / ds);
-    const rX = lerp(rx[i], rx[j], f), rZ = lerp(rz[i], rz[j], f), bk = lerp(bank[i], bank[j], f), gr = lerp(grade[i], grade[j], f);
+    let rX = lerp(rx[i], rx[j], f), rZ = lerp(rz[i], rz[j], f), tX = lerp(tx[i], tx[j], f), tZ = lerp(tz[i], tz[j], f); const rl = 1 / Math.hypot(rX, rZ), tl = 1 / Math.hypot(tX, tZ); rX *= rl; rZ *= rl; tX *= tl; tZ *= tl;
+    const bk = lerp(bank[i], bank[j], f), gr = lerp(grade[i], grade[j], f);
     const d = (x - lerp(px[i], px[j], f)) * rX + (z - lerp(pz[i], pz[j], f)) * rZ, w = lerp(half[i], half[j], f);
     let h = lerp(py[i], py[j], f) + d * bk, g = gr; const s = (i * ds + t + len) % len, over = Math.abs(d) - w;
     if (over > 0) h -= over * .03;
@@ -91,7 +92,7 @@ export function buildTrack() {
       }
     }
     const m = 1 / Math.sqrt(1 + g * g + bk * bk);
-    o.h = h; o.d = d; o.s = s; o.i = i; o.nx = (-g * tx[i] - bk * rX) * m; o.ny = m; o.nz = (-g * tz[i] - bk * rZ) * m; o.w = w; o.rough = over > 0;
+    o.h = h; o.d = d; o.s = s; o.i = i; o.nx = (-g * tX - bk * rX) * m; o.ny = m; o.nz = (-g * tZ - bk * rZ) * m; o.rx = rX; o.rz = rZ; o.bk = bk; o.w = w; o.rough = over > 0;
     return o;
   };
 

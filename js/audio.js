@@ -9,7 +9,7 @@ export class Sound {
   }
   start(kinds = [], ac) {                                                                                        // cars.json entries, the player's first; one file after another, so nothing piles up during the race
     for (const id in this.bank) if (this.bank[id].lost) delete this.bank[id]; (async () => { for (const k of kinds) await this.load(k); })();
-    if (this.ac) return this.ac.resume(); ac = this.ac = ac || new AudioContext(); const g = (v, to) => { const n = ac.createGain(); n.gain.value = v; n.connect(to); return n; }, f = (type, hz, q, to) => { const n = ac.createBiquadFilter(); n.type = type; n.frequency.value = hz; n.Q.value = q; n.connect(to); return n; };
+    if (this.ac) return this.ac.resume(); ac = this.ac = ac || new AudioContext({ latencyHint: .06 }); const g = (v, to) => { const n = ac.createGain(); n.gain.value = v; n.connect(to); return n; }, f = (type, hz, q, to) => { const n = ac.createBiquadFilter(); n.type = type; n.frequency.value = hz; n.Q.value = q; n.connect(to); return n; };
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -16; comp.ratio.value = 5;                    // the lid rounds off peaks of up to twice full scale, which would crackle
     const lid = ac.createWaveShaper(); lid.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * 1.5)); lid.connect(ac.destination); comp.connect(g(.5, lid)); this.out = g(this.muted ? 0 : .7, comp);
     const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; this.buf = buf; const noise = to => { const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; n.connect(to); n.start(); return n; };
@@ -27,15 +27,15 @@ export class Sound {
   }
   pops(e, vol) { const { ac } = this; for (let n = 3 + Math.random() * 4 | 0, t = ac.currentTime + .05; n--; t += .04 + Math.random() * .13) { const [from, to] = e.sound.pops[Math.random() * e.sound.pops.length | 0], len = to - from, s = ac.createBufferSource(), g = ac.createGain(), v = vol * (.4 + Math.random() * .6); s.buffer = e.buf; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .002); g.gain.setValueAtTime(v, t + len * .6); g.gain.linearRampToValueAtTime(0, t + len); s.connect(g).connect(e.air); s.start(t, from, len); } }
   engine(e, car, vol, bend = 1, dull = 0) {
-    const t = this.ac.currentTime, fresh = !e.rpm, set = (p, v, k) => { if (p.goal === v) return; p.goal = v; if (fresh && k < .02) p.value = v; else p.setTargetAtTime(v, t, k); };
+    const t = this.ac.currentTime, off = car.parked, fresh = !e.rpm, set = (p, v, k) => { if (p.goal === v) return; p.goal = v; if (fresh && k < .02) p.value = v; else p.setTargetAtTime(v, t, k); };
     const x = clamp((car.rpm - IDLE) / (REDLINE - IDLE), 0, 1), free = car.in.hand && Math.abs(car.fwd) < 1, foot = free ? (car.rpm < e.rpm - 3 ? 0 : .8) : car.in.gas, l = car.shift ? foot * .3 : foot;      // on the grid only the revs tell what the foot does
     if (!fresh && e.gear !== car.gear && !free) { e.cut.gain.setTargetAtTime(car.gear > e.gear ? .18 : .5, t, .007); e.cut.gain.setTargetAtTime(1, t + .07, .014); }
     if (foot > .6) e.hot = true; else if (foot < .2 && e.hot) { e.hot = false; if (x > .6 && e.sound?.pops?.length && !(t < e.quiet)) { e.quiet = t + 1; this.pops(e, 1); } }
     if (e.on) {
       const { idle, limit } = e.sound, r = idle + x * (limit - idle), mix = (list, vol) => list.forEach((q, i) => {      // neighbours turn in step and share only their low tones, so the fade lies between equal gain and equal power; the two throttles fade at equal power
         const a = list[i - 1], b = list[i + 1], p = r < q.rpm ? a ? (r - a.rpm) / (q.rpm - a.rpm) : 1 : b ? (b.rpm - r) / (b.rpm - q.rpm) : 1; set(q.gain, p > 0 ? p ** .77 * vol : 0, .025); set(q.rate, r * bend / q.rpm, .018);
-      }); mix(e.on, Math.sin(l * Math.PI / 2)); mix(e.off, Math.cos(l * Math.PI / 2)); set(e.o.gain, vol * REAL * (.5 + .5 * l) * (.6 + .4 * x), .04);
-    } else { const f0 = car.rpm / 120 * bend; set(e.a.frequency, f0, .018); set(e.b.frequency, f0 * 1.003, .018); set(e.lp.frequency, 380 + car.rpm * (.12 + .42 * l), .05); set(e.o.gain, vol * (.34 + .66 * l) * (.55 + car.rpm / 14000), .04); set(e.ng.gain, .05 + .35 * l * car.rpm / 8600, .04); }
+      }); mix(e.on, Math.sin(l * Math.PI / 2)); mix(e.off, Math.cos(l * Math.PI / 2)); set(e.o.gain, off ? 0 : vol * REAL * (.5 + .5 * l) * (.6 + .4 * x), off ? .3 : .04);           // a car that has finished and stands switches its engine off
+    } else { const f0 = car.rpm / 120 * bend; set(e.a.frequency, f0, .018); set(e.b.frequency, f0 * 1.003, .018); set(e.lp.frequency, 380 + car.rpm * (.12 + .42 * l), .05); set(e.o.gain, off ? 0 : vol * (.34 + .66 * l) * (.55 + car.rpm / 14000), off ? .3 : .04); set(e.ng.gain, .05 + .35 * l * car.rpm / 8600, .04); }
     set(e.air.frequency, 20000 / (1 + dull), .08); e.rpm = car.rpm; e.gear = car.gear;
   }
   update(c, near, kind) {                                                                                        // kind: the cars.json entry of a car

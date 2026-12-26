@@ -191,6 +191,19 @@ def lufs(y):
     return -0.691 + 10 * np.log10(2 * p.sum() / len(y) ** 2 + 1e-14)
 
 
+def quiet(y, rpm):
+    """turn down what lies between the half orders: the recordings' wind and microphone noise is measured along with the engine and is heard as static"""
+    f = np.fft.rfftfreq(len(y), 1 / SR)
+    cyc = max(1, round(len(y) / SR * rpm / 120))            # a whole number of engine cycles, so the tones are every cyc-th line
+    i = np.arange(len(f))
+    away = np.abs(i - np.round(i / cyc) * cyc)
+    keep = np.exp(-(np.maximum(away - 1, 0) / max(0.6, 0.06 * cyc)) ** 2)      # the lines beside a tone are its unevenness from cycle to cycle
+    keep[i < cyc / 2] = 0
+    low = 10 ** (np.interp(np.log(np.maximum(f, 1)), np.log([80, 300, 1500]), [-10, -16, -22]) / 20)
+    z = np.fft.irfft(np.fft.rfft(y) * (low + (1 - low) * keep), len(y))
+    return z * 10 ** (min(5, lufs(y) - lufs(z)) / 20)
+
+
 def pop(rng, e):
     n = int(0.3 * SR)
     t = np.arange(n) / SR
@@ -244,7 +257,7 @@ def make(e, o, name, out, secs=1.2, use_cut=False):
                     want = between([model(e, r, side == 'on')], r)
                     how = 'built, everything ASSUMED (no recording)'
                 got = build(e, want, r, secs, 100 * (side == 'off') + i, side == 'on')
-            loops[side].append(got)
+            loops[side].append((quiet(*got), got[1]))
             say.append(f'{side:3} {got[1]:6.0f} rpm  {how}')
     # equally loud cars; no loop more than 16 dB under the loudest, or the coder eats it
     on = loops['on']

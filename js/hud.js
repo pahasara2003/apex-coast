@@ -60,11 +60,41 @@ export function buildHud(T, timing, cars, info) {                               
     const d = ((me.prog % T.len) + T.len) % T.len; css('here', 'left', (d / T.len * 100).toFixed(1) + '%'); set('place', me.prog < 0 ? 'Start line' : placeAt(d)[0]); set('togo', `${km(Math.max(0, T.len * timing.laps - me.prog))} km to go`);
   }
 
-  // ---- speed: the glass shader draws the arcs from gauge(), only the figures are text ----
-  let v0 = 0, gx = 0, gy = 0, then = 0, rpm = 0, gas = 0, brake = 0;
-  const speed = () => { set('kmh', Math.round(Math.max(0, me.kmh))); set('gear', me.fwd < -.5 ? 'R' : me.gear + 1); set('nosn', `Nitro ${Math.round(me.nitro)}`); css('padnitro', '--n', Math.round(me.nitro)); set('gnum', Math.hypot(gx, gy).toFixed(1) + ' g'); };
+  // ---- speed & telemetry: the glass shader draws the gauges at 60 fps from gauge(), figures update here ----
+  let v0 = 0, gx = 0, gy = 0, then = 0, rpm = 0, gas = 0, brake = 0, mOn = false, mWarn = 0;
+  const wl = [0, 0, 0, 0], ws = [0, 0, 0, 0];
+  function rear(clock, state) {
+    let best = null, dist = 1e9;
+    if (state === 'race') for (let i = 1; i < cars.length; i++) { const c = cars[i], g = ((me.s - c.s) + T.len * 1.5) % T.len - T.len / 2; if (g > .5 && g < (mOn ? 86 : 80) && g < dist) { dist = g; best = c; } }
+    mOn = !!best; $('mirror').hidden = !mOn; $('hud').classList.toggle('rear', mOn);
+    if (!best) { mWarn = 0; return; }
+    const d = who.get(best), dt = best.prog < me.prog ? timing.gap(me, best, clock) : dist / Math.max(5, best.fwd), close = best.fwd - me.fwd;
+    const warn = (dist < 48 && close > 1.5) || (dist < 18 && close > -1.5) || (dt < .45 && close > -1.5);
+    mWarn = warn ? 1 : 0; $('mirror').classList.toggle('warn', warn);
+    set('mwho', d.name); set('mgap', `+${dt.toFixed(1)} s`);
+    if (last.mseat !== d.seat + d.tone) { last.mseat = d.seat + d.tone; $('mmark').setAttribute('d', MARKS[d.seat]); $('mmark').parentNode.style.setProperty('--tone', d.tone); }
+  }
+  function speed(order, clock) {
+    set('kmh', Math.round(Math.max(0, me.kmh))); set('gear', me.fwd < -.5 ? 'R' : me.gear + 1);
+    $('gear').classList.toggle('red', me.rpm > 8150 && me.fwd > 2);
+    set('nosn', `NOS ${Math.round(me.nitro)}`); css('padnitro', '--n', Math.round(me.nitro));
+    const trq = 760 * Math.max(0, 1 - ((me.rpm - 6000) / 6400) ** 2), kw = me.shift ? 0 : Math.round(me.in.gas * trq * me.rpm * Math.PI / 30000 * me.power + me.boost * 6.8 * Math.max(0, me.fwd));
+    set('pwrn', `${kw} kW`);
+    const deg = Math.round(Math.abs(me.beta) * 57.2958); set('driftn', `${deg}°`); $('driftn').classList.toggle('hot', me.drift > 0 || deg >= 8);
+    let draft = 0; for (let i = 1; i < cars.length; i++) { const c = cars[i], ahead = c.prog - me.prog; if (ahead > 6 && ahead < 26 && Math.abs(c.d - me.d) < 1.4 && me.fwd > 35 && (!draft || ahead < draft)) draft = ahead; }
+    set('draftn', draft ? `Draft ${Math.round(draft)}m` : 'Draft'); $('draftn').classList.toggle('on', !!draft);
+    const pos = order.indexOf(me);
+    set('gapa', pos > 0 ? `▲ −${timing.gap(order[pos - 1], me, clock).toFixed(1)} s` : '▲ Leader'); $('gapa').classList.toggle('hot', pos === 0);
+    set('gapb', pos >= 0 && pos < order.length - 1 ? `▼ +${timing.gap(me, order[pos + 1], clock).toFixed(1)} s` : '▼ —'); $('gapb').classList.toggle('hot', !!mWarn);
+    const W = me.wheels, kn = (W[0].load + W[1].load + W[2].load + W[3].load) / 1000, on = W.filter(w => w.on);
+    const avgSlip = on.length ? on.reduce((a, w) => a + w.slip + (w.rough ? .35 : 0), 0) / on.length : 1, grip = on.length ? Math.round(clamp(1 - avgSlip * .42, .25, 1) * 100) : 0;
+    set('loadn', `${kn.toFixed(1)} kN`); set('gripn', `Grip ${grip}%`); $('gripn').classList.toggle('hot', grip < 85);
+    set('gnum', Math.hypot(gx, gy).toFixed(1) + ' g');
+  }
   function gauge(u, dt, clock) {
-    const k = 1 - Math.exp(-dt * 22), I = me.in; rpm += (clamp(me.rpm / 9000, 0, 1) - rpm) * k; gas += (I.gas - gas) * k; brake += ((I.hand ? 1 : I.brake) - brake) * k; u.dial.value.set(rpm, gas, brake, clamp(me.nitro / 100, 0, 1)); u.on.value = me.boost;
+    const k = 1 - Math.exp(-dt * 22), kw = 1 - Math.exp(-dt * 18), I = me.in; rpm += (clamp(me.rpm / 8600, 0, 1) - rpm) * k; gas += (I.gas - gas) * k; brake += ((I.hand ? 1 : I.brake) - brake) * k; u.dial.value.set(rpm, gas, brake, clamp(me.nitro / 100, 0, 1)); u.on.value = me.boost; u.mwarn.value += (mWarn - u.mwarn.value) * (1 - Math.exp(-dt * 12));
+    for (let i = 0; i < 4; i++) { const w = me.wheels[i]; wl[i] += (clamp(w.load / 6800, 0, 1) - wl[i]) * kw; ws[i] += (clamp(w.slip + (w.on && w.rough ? .45 : 0), 0, 1.5) - ws[i]) * kw; }
+    u.wl.value.set(wl[0], wl[1], wl[2], wl[3]); u.ws.value.set(ws[0], ws[1], ws[2], ws[3]);
     const t = clock - then; if (t > .012) { if (t < .5) { const q = 1 - Math.exp(-t * 7); gy += (clamp((me.fwd - v0) / t / 9.81, -2, 2) - gy) * q; gx += (clamp(me.fwd * me.w.y / 9.81, -2, 2) - gx) * q; } v0 = me.fwd; then = clock; } else if (t < 0) then = clock; u.g.value.set(-gx, gy);                                                                // the dot moves the way the driver is pushed
   }
 
@@ -72,6 +102,11 @@ export function buildHud(T, timing, cars, info) {                               
   const GAP = 'left:calc(50% - 1.2em);top:1.4em;padding:.6em .9em;font-size:clamp(1em,1.8vw,1.25em);width:max-content;max-width:max(13em,100% - 36em);white-space:normal;text-wrap:balance;overflow-wrap:anywhere';
   let quiet = 0; const say = (t, kind = '') => { $('say').style.cssText = touch.on ? GAP : ''; $('say').replaceChildren(el('i', kind), t); $('say').hidden = false; clearTimeout(quiet); quiet = setTimeout(() => $('say').hidden = true, 2300); };
   const lights = n => { if (last.lights === n) return; last.lights = n; $('lights').hidden = n < 0; [...$('lights').children].forEach((l, i) => l.className = i < n ? 'lit' : ''); };
+
+  let dark = 0; function flash(title, notes, end = false) {                                                         // a lap or the race completed
+    const box = el('div', end ? 'end' : ''); box.append(el('b', '', title), el('i'), el('p')); notes.filter(Boolean).forEach((t, i, all) => box.lastChild.append(el('span', i && i === all.length - 1 && !end ? 'next' : '', t)));
+    $('say').hidden = true; $('flash').replaceChildren(box); $('flash').hidden = false; clearTimeout(dark); dark = setTimeout(() => $('flash').hidden = true, 3300);
+  }
 
   // ---- results ----
   let sig = '', beat = 0; function results(order, clock) {
@@ -90,9 +125,9 @@ export function buildHud(T, timing, cars, info) {                               
   const menu = () => { set('m-len', `${(T.len / 1000).toFixed(2)} km`); set('m-climb', `${Math.round(H.reduce((a, y, i) => a + Math.max(0, y - (H[i - 1] ?? y)), 0))} m`); set('m-best', timing.record ? fmt(timing.record.lap) : 'Not set'); };
 
   return {
-    say, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; keep = null; $('say').hidden = true; for (const w of rows) { w.at = -1; w.until = 0; w.ahead = null; w.held = 0; w.t.className = 'note'; } },
+    say, flash, lights, results, menu, gauge, who() { info.forEach((d, i) => { rows[i].n.textContent = d.name; rows[i].r.children[1].replaceWith(mark(d)); dots[i].style.setProperty('--tone', d.tone); }); }, toggle() { toLeader = !toLeader; beat = 0; }, reset() { sig = ''; beat = 0; keep = null; mOn = false; mWarn = 0; $('say').hidden = $('flash').hidden = $('mirror').hidden = true; $('hud').classList.remove('rear'); for (const w of rows) { w.at = -1; w.until = 0; w.ahead = null; w.held = 0; w.t.className = 'note'; } },
     update(order, clock, state) {                                                                              // called 15 times a second; only the car panel needs every call
-      if (!w) size(); tower(order, clock, state === 'race', beat % 7 === 0); if (beat % 2) lapCard(clock); else map(); speed(); beat++;
+      if (!w) size(); tower(order, clock, state === 'race', beat % 7 === 0); if (beat % 2) lapCard(clock); else map(); rear(clock, state); speed(order, clock); beat++;
     }
   };
 }

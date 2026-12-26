@@ -4,7 +4,7 @@
 
 A realistic 3D arcade racer for the browser. Five rivals and 8.8 km of misty north coast road: a harbor town, sea cliffs and a bridge, a fir-covered mountain pass, farmland and a highway, with nitro, drifting and ramps. Race alone or with up to five friends.
 
-The menu has four doors: **Race** against the computer, **Create room**, **Join room**, and **Garage** for your car, paint and name. In a race alone the computer drivers take the cars you left; in a room everybody drives their own. All cars are equally fast: only the bodywork differs. Every race is by day, at golden hour or at night, over one to three laps. Your best lap is kept in the browser, and later laps are timed against it. The results stay up for 20 seconds, then the menu returns.
+The menu has four doors: **Race** against the computer, **Create room**, **Join room**, and **Garage** for your car, paint and name. In a race alone the computer drivers take the cars you left; in a room everybody drives their own. All cars are equally fast: only the bodywork differs. Every race is by day, at golden hour or at night, over one to three laps. Your best lap is kept in the browser, and later laps are timed against it. Each lap ends with its time in large letters, and the start line lights up as you come round to it: orange for a lap, white and chequered for the finish. There your car pulls onto the shoulder and stops by itself with its engine off; the results stay up until 20 seconds after the finish, then the menu returns.
 
 ## Play
 
@@ -57,10 +57,12 @@ Up to six people fit in a room, and every seat without a person gets a computer 
 - **Timing tower** (top left): running order with measured gaps to a tenth of a second. Your row is white, the leader's number orange. A green or red arrow marks a place won or lost, a purple dot the fastest lap once a race has more than one.
 - **Lap card** (top right): lap time, difference to your best lap, three sectors. Purple is the fastest of anyone, green your own best, yellow slower.
 - **Course** (bottom left): map with your position, and below it the place name, distance to go and the height of the road.
-- **Name tags**: every other car within 160 m carries its driver's name and emblem on a small glass panel that points down at it. In a pack the panels stand side by side, each with a line to its own car. A tag fades when a hill or house hides the car.
-- **Dial** (bottom right): revs outside, nitro inside, brake and throttle at the foot, with speed and gear in the middle. The small disc beside it shows g-force.
+- **Name tags**: every other car within 160 m carries its driver's name and emblem on a small glass panel that points down at it. In a pack the panels stand side by side, each with a right-angled line to its own car. A tag fades when a hill or house hides the car.
+- **Mirror** (top centre): appears when a car is within 80 m behind you, with its driver's name and the gap. It turns orange when that car is closing in.
+- **Speed** (bottom right): revs along the top, gear and speed, engine power, drift angle, slipstream with the distance to the car ahead, throttle, brake and nitro, and the gaps to the cars in front and behind.
+- **Tyres** (beside it): load and slip of each wheel, the grip left, and a disc that shows g-force.
 
-The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds every element with a `data-glass` attribute and draws a frosted pane behind it from a small blurred copy of the frame. The value is the corner radius in em, or `dial` or `force` for the round instruments.
+The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds every element with a `data-glass` attribute and draws a frosted pane behind it from a small blurred copy of the frame. The value is the corner radius in em, or `dial`, `force` or `mirror` for the instruments the shader draws itself.
 
 ## How it is built
 
@@ -72,18 +74,18 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
 | `js/land.js`, `js/nature.js` | terrain in three levels of detail, far mountains, sea; forest and rocks |
 | `js/road.js`, `js/town.js`, `js/build.js` | road, bridge, galleries, barriers, signs; houses, shops, farms, lighthouse; the mesh builder both use |
 | `js/world.js` | loads the assets and puts the world together |
-| `js/car.js`, `js/fx.js`, `js/audio.js` | car models and their materials, side views for the garage; post effects, blending of frames that keeps far detail steady, lighthouse beam, lobby background blur, glass panels, lamp and rear light bars, and particles; the engine of each car from recorded or built loops, everything else synthesised |
+| `js/car.js`, `js/fx.js`, `js/audio.js` | car models and their materials, side views for the garage; post effects, blending of frames that keeps far detail steady, lighthouse beam, lobby background blur, glass panels, rear-view mirror, lamp and rear light bars, and particles; the engine of each car from recorded or built loops, everything else synthesised |
 | `js/governor.js` | picks the internal resolution from frame times; the canvas size never changes |
 | `js/timing.js` | gaps, sectors, laps, best-lap comparison |
 | `js/net.js` | rooms for racing with friends: seats, names, shared clock, car reports 25 times a second, smoothing |
 | `js/touch.js` | pads, tilting and full screen for phones and tablets |
-| `js/hud.js` | running order, lap card, map, instruments, results |
+| `js/hud.js` | running order, lap card, map, mirror, instruments, results |
 | `js/main.js` | race rules, input, camera, menus |
 | `tools/` | Blender and Python scripts that produce `assets/` from the downloaded scans; `cars/` holds the scripts that model the cars, `car.py` made the concept car; `logo.py` draws the logo, `tiles.mjs` photographs the menu's pictures in the running game |
 
 ### Cars
 
-`assets/cars/cars.json` lists the cars in menu order, with their measurements in metres (nose towards +z, height from the road, z = 0 midway between the axles). Each has two files: `<id>.glb` (`body_hi`, `wheel_hi`, `caliper`) for the car driven here and `<id>_lo.glb` (`body_lo`, `wheel_lo`) for all others. The light ones load at the start, a full one when it is picked. A new car needs an entry and its two files, no code (`tools/cars/README.md` shows how the others were made); wheels, lamps, flames, collision box and outline follow from them.
+`assets/cars/cars.json` lists the cars in menu order, with their measurements in metres (nose towards +z, height from the road, z = 0 midway between the axles). Each has two files: `<id>.glb` (`body_hi`, `wheel_hi`, `caliper`) for the car driven here and `<id>_lo.glb` (`body_lo`, `wheel_lo`) for all others. The light ones load at the start, a full one when it is picked. A new car needs an entry and its two files, no code (`tools/cars/README.md` shows how the others were made); wheels, lamps, flames, collision box, outline and the driver's view follow from them.
 
 `<id>.mp3` holds the engine: short loops at rising revs, on and off throttle, and a few crackles for lifting off. `sound` in `cars.json` says where each one lies: `idle` and `limit` in rpm, `on` and `off` as `[rpm, start, end]` in seconds, `pops` as `[start, end]`. The player in `js/audio.js` fades between neighbours, bends their pitch to the revs, and maps the game's rev range onto that of the real engine. A car without a file gets a synthesised V8.
 

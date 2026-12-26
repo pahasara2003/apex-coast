@@ -12,16 +12,19 @@ const curve = s => Math.sin(1.42 * Math.atan(1.99 * s));                        
 export const AXLES = (WH[0][1] + WH[2][1]) / 2 - CZ;                                        // where the middle between the axles sits, ahead of the centre of mass
 // Every car drives the same; only its bodywork differs. half, mid: a box for car against car, and how far its middle sits ahead of the centre of mass.
 // side: the outline seen from above, for the barriers: half width, distance along. feet: from the wheel of the physics to the one you see, left and ahead.
-const SHAPE = { half: [1.12, 2.2], mid: .28, side: [[1.13, -1.72], [1.13, .1], [1.13, 2.08], [.84, -1.93], [.66, 2.49]], feet: WH.map(() => [0, 0]) };
+const SHAPE = { half: [1.12, 2.2], mid: .28, side: [[1.13, -1.72], [1.13, .1], [1.13, 2.08], [.84, -1.93], [.66, 2.49]], feet: WH.map(() => [0, 0]), cam: [.83, 1.29] };
 export function shapeOf(k, bodies) {                          // k: entry of cars.json; bodies: its points, x y z in a row, z from the middle between the axles
   const wide = k.width / 2 + .03, cut = [[54, 1], [66, 1], [54, -1], [66, -1]].map(([d, e]) => [Math.cos(d / 57.3), Math.sin(d / 57.3) * e, -9]); let z0 = 9, z1 = -9, w = 0;       // cut: how far the body reaches towards each corner
   for (const p of bodies) for (let i = 0; i < p.length; i += 3) {
     if (p[i + 1] > .78) continue; const x = Math.min(wide, Math.abs(p[i])), z = p[i + 2]; z0 = Math.min(z0, z); z1 = Math.max(z1, z); w = Math.max(w, x);            // mirrors and wings are higher and do not count
     for (const c of cut) c[2] = Math.max(c[2], x * c[0] + z * c[1]);
   }
+  // Driver's POV camera [up, forward] from the centre of mass: placed back from the nose, high enough to keep every triangle outside the near plane at full FOV.
+  const cz = z1 - 1.2; let cy = .55;
+  for (const p of bodies) for (let i = 0; i < p.length; i += 3) { const dz = p[i + 2] - cz; if (Math.abs(p[i]) < .85 && dz >= -.1 && dz <= .32) cy = Math.max(cy, p[i + 1] - CG + Math.max(.05, dz) * 1.14 + .055); }
   // Straight lines laid round the body; a rounded nose passes them by 4 cm at most. The flank runs at full width up to the nose corner: were the middle a little wider, a touch would turn the car into the barrier.
   const side = [[w, AXLES]]; for (const [[a, b, far], [c, d, reach], end] of [[cut[0], cut[1], z1], [cut[2], cut[3], z0]]) side.push([w, (far - w * a) / b + AXLES], [(reach - end * d) / c, end + AXLES]);
-  return { half: [w, (z1 - z0) / 2], mid: (z0 + z1) / 2 + AXLES, side, feet: WH.map(([x, z], i) => [Math.sign(x) * k[i < 2 ? 'front' : 'rear'].x - x, AXLES + (i < 2 ? .5 : -.5) * k.wheelbase - z + CZ]) };
+  return { half: [w, (z1 - z0) / 2], mid: (z0 + z1) / 2 + AXLES, side, feet: WH.map(([x, z], i) => [Math.sign(x) * k[i < 2 ? 'front' : 'rear'].x - x, AXLES + (i < 2 ? .5 : -.5) * k.wheelbase - z + CZ]), cam: [cy, cz + AXLES] };
 }
 
 const f = new V, r = new V, u = new V, n = new V, P = new V, F = new V, TQ = new V, vp = new V, wf = new V, wr = new V, a = new V, b = new V, q = new Quaternion;
@@ -35,7 +38,7 @@ export class Car {
     this.reset(0, 0);
   }
   reset(s, d, speed = 0) {
-    this.parked = false;
+    this.parked = false; this.halt = this.over = 0;
     const T = this.T, i = Math.floor(((s / T.ds) % T.n + T.n) % T.n);
     T.point(s, d, this.p); this.idx = i; this.q.setFromAxisAngle(a.set(0, 1, 0), Math.atan2(T.tx[i], T.tz[i])); this.p.y += CG;
     this.v.set(T.tx[i], 0, T.tz[i]).multiplyScalar(speed); this.w.set(0, 0, 0);
@@ -150,14 +153,14 @@ export class Car {
       P.set(i & 1 ? .98 : -.98, i & 4 ? .62 : -.27, i & 2 ? 2.15 : -2.15).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const below = g.h - P.y;
       if (below > 0) { n.set(g.nx, g.ny, g.nz); this.hit(n, below, 0, .12, 'floor'); }
     }
-    if (Math.abs(this.d) > T.halfAt(this.s) + EDGE - 3.2) for (const [x, z] of this.shape.side) for (const e of [-1, 1]) {
+    if (Math.abs(this.d) > T.halfAt(this.s) + EDGE - 3.8) for (const [x, z] of this.shape.side) for (const e of [-1, 1]) {
       P.set(x * e, 0, z).applyQuaternion(this.q).add(this.p); T.ground(P.x, P.z, this.idx, g); const out = Math.abs(g.d) - g.w - EDGE, side = Math.sign(g.d);
-      if (out > 0) { n.set(-side * T.rx[g.i], 0, -side * T.rz[g.i]); this.hit(n, out, .22, .16, 'wall'); }
+      if (out > 0) { const s = -side / Math.hypot(g.rx, g.bk, g.rz); n.set(g.rx * s, g.bk * s, g.rz * s); P.y = this.p.y - ((P.x - this.p.x) * g.nx + (P.z - this.p.z) * g.nz) / g.ny; this.hit(n, out, .22, .16, 'wall'); }
     }
   }
   hit(nn, depth, rest, fric, kind) {                          // impulse at P along nn, with Coulomb friction
     this.p.addScaledVector(nn, kind === 'wall' ? depth : depth * .7); vp.subVectors(P, this.p).cross(this.w).negate().add(this.v); const vn = vp.dot(nn); if (vn >= 0) return;
-    if (kind === 'wall') P.y = this.p.y; const im = this.invMass(P, nn), j = -vn * (1 + rest) / im; b.copy(vp).addScaledVector(nn, -vn); const vt = b.length();
+    const im = this.invMass(P, nn), j = -vn * (1 + rest) / im; b.copy(vp).addScaledVector(nn, -vn); const vt = b.length();
     F.copy(nn).multiplyScalar(j); if (vt > .1) F.addScaledVector(b, -Math.min(j * fric, vt * .5 / im) / vt);
     this.impulse(F, P);
     if (vn < -.8 || (kind === 'wall' && vt > 8)) this.hits.push({ x: P.x, y: P.y, z: P.z, nx: nn.x, ny: nn.y, nz: nn.z, power: -vn, slide: vt, kind });
@@ -175,6 +178,7 @@ export function collide(A, B) {
     const s = D2.x * c.x + D2.z * c.z, o = ext - Math.abs(s); if (o <= 0) return 0; if (o < min) { min = o; nn = n.copy(c).multiplyScalar(s < 0 ? -1 : 1).clone(); }
   }
   const give = A.parked ? 0 : .5; A.p.addScaledVector(nn, -min * give); B.p.addScaledVector(nn, min * (1 - give));       // a parked car stands like a wall
+  if (!A.parked) A.contain(); B.contain();
   let k = 0; P.set(0, 0, 0);                                  // contact point: average of the corners that are inside the other car
   for (const [C, O] of [[A, B], [B, A]]) for (let i = 0; i < 4; i++) { const { half: h, mid } = C.shape, o = O.shape;
     a.set(i & 1 ? h[0] : -h[0], 0, mid + (i & 2 ? h[1] : -h[1])).applyQuaternion(C.q).add(C.p); b.subVectors(a, O.p).applyQuaternion(q.copy(O.q).invert());
@@ -202,20 +206,34 @@ export function keySteer(c, key, now, dt) {
 // Rival driver: same car, same physics, only the controls are automatic.
 const aim = new V;
 export class Driver {
-  constructor(car, skill, bias = 0) { this.c = car; this.skill = skill; this.bias = bias; this.off = 0; this.rev = 0; }
+  constructor(car, skill, bias = 0) { this.c = car; this.skill = skill; this.bias = bias; this.off = 0; this.shoulder = 0; this.block = this.at = null; this.way = 0; }      // shoulder: -1 or 1 to pull off the road on that side
   update(dt, cars, pace = 1) {
-    const { c } = this, T = c.T, look = 7 + c.fwd * .48; let want = this.bias, v = T.speed(c.s + c.fwd * .12) * this.skill * pace;
+    const { c } = this, T = c.T, look = 7 + c.fwd * .48; let want = this.bias, v = T.speed(c.s + c.fwd * .12) * this.skill * pace, block = null, near = 1e9, beside = false;
     for (const o of cars) {                                   // pull out to pass, or lift if there is no room
       if (o === c) continue; const gap = ((o.s - c.s) + T.len * 1.5) % T.len - T.len / 2, side = o.d - c.d;
+      if ((o.halt || o.fwd < 12 && (o.in.gas < .3 || c.fwd - o.fwd > 8)) && gap > -5.5 && gap < 20 + Math.max(0, c.fwd - o.fwd) * 4) { if (gap < near) { near = gap; block = o; } continue; }          // a car that stands, or is about to
+      if (Math.abs(gap) < 7 && side * this.shoulder > 0) beside = true;
+      if (o.over && gap > 1 && gap < 12 && side * o.over < 0 && side * o.over > -3.8) v = Math.min(v, o.fwd - 4);                                 // let one in that has to come over
       if (gap > 0 && gap < 9 + Math.max(0, c.fwd - o.fwd) * 2.2 && Math.abs(side) < 2.5) { want += (side > 0 ? -1 : 1) * (o.d * -Math.sign(side || 1) > 3.4 ? -1 : 1) * 3; if (gap < 6.5 && Math.abs(side) < 1.8) v = Math.min(v, o.parked ? 4 : o.fwd - .5); }
       else if (Math.abs(gap) < 5.2 && Math.abs(side) < 2.7) want -= Math.sign(side || 1) * 1.6;
     }
     this.off += (clamp(want, -6, 6) - this.off) * dt * 1.6;
     let line = T.line(c.s + look) + this.off;
     for (const q of T.ramps) { const g2 = ((q.s - c.s) + T.len) % T.len; if (g2 < 90 || g2 > T.len - 20) line = Math.abs(line - q.d) < q.hw + 1.4 ? -Math.sign(q.d) * 3.6 : line; }
-    const lim = T.halfAt(c.s + look) - 1.2; T.point(c.s + look, clamp(line, -lim, lim), aim); aim.sub(c.p).applyQuaternion(q.copy(c.q).invert());
+    let lim = T.halfAt(c.s + look) - 1.2;
+    if (block) {                                              // go round it on one side and stick to that side; brake if the gap is too short, back off when touching it
+      const d = block.d, side = d - c.d; if (block !== this.block) this.way = block.halt ? -block.halt : lim - Math.abs(d) < 3 ? -Math.sign(d) : Math.abs(side) > 1 ? -Math.sign(side) : -Math.sign(d || 1);
+      const room = 3.8 + (near < 45 ? clamp(3.4 + side * this.way, 0, 3) : 0); line = this.way > 0 ? Math.max(line, d + room) : Math.min(line, d - room);       // aim wider still when the bend carries it back in
+      for (const o of cars) { if (o === c || o === block) continue; const g = ((o.s - c.s) + T.len * 1.5) % T.len - T.len / 2, e = (o.d - c.d) * this.way; if (g > -5.5 && g < 9 && e > 0 && e < 3.6 && (line - o.d) * this.way > -2.5) { if (g > -4.8) line = o.d - this.way * 2.5; if (g > -1) v = Math.min(v, o.fwd - 3); } }      // somebody is in that gap already: fall in behind
+      if (near > 0 && side * this.way > -2.6) v = near < 6.4 && block.fwd < 3 && c.fwd < 6 ? -4 : Math.min(v, Math.sqrt((block.halt ? .4 : 1) * Math.max(0, block.fwd) ** 2 + 13 * Math.max(1.5, near - 9)));
+      if (!block.halt) v = Math.min(v, T.speed(c.s + c.fwd * .3) * .85);                                                       // off the usual line there is less grip to spare
+    }
+    if (block) this.at ??= c.d; if (this.at !== null) { this.at += clamp(line - this.at, -dt * (block?.halt ? 10 : 6), dt * (block?.halt ? 10 : 6)); if (!block && Math.abs(line - this.at) < .3) this.at = null; else line = this.at; }        // over and back without a jerk
+    this.block = block; c.over = block && (line - c.d) * this.way > .3 ? this.way : 0;
+    if (this.shoulder) { lim += 1.6; line = beside ? c.d : this.shoulder * lim; }
+    T.point(c.s + look, clamp(line, -lim, lim), aim); aim.sub(c.p).applyQuaternion(q.copy(c.q).invert());
     const I = c.in, ang = Math.atan2(-aim.x, aim.z), lock = clamp(2.8 * 17 / Math.max(c.fwd * c.fwd, 30) + .06, 0, .56), d = Math.atan(2 * 2.8 * Math.sin(ang) / Math.max(4, Math.hypot(aim.x, aim.z)));
-    I.steer = clamp((d * 1.25 + c.beta * -.5) / lock, -1, 1); if (c.fwd > 0 && c.v.x * T.tx[c.idx] + c.v.z * T.tz[c.idx] < 0) v = Math.min(v, 8); const e = v - c.fwd;     // going the wrong way: slow enough to turn round
+    I.steer = v < 0 ? 0 : clamp((d * 1.25 + c.beta * -.5) / lock, -1, 1); if (c.fwd > 0 && c.v.x * T.tx[c.idx] + c.v.z * T.tz[c.idx] < 0) v = Math.min(v, 8); const e = v - c.fwd;     // going the wrong way: slow enough to turn round
     I.gas = e > 0 ? clamp(.3 + e * .5, 0, 1) : 0; I.brake = e < -1 ? clamp(-e * .22, 0, 1) : 0; I.hand = false;
     I.nitro = e > 9 && Math.abs(ang) < .06 && c.nitro > (I.nitro ? 2 : 55);
     c.nitro = Math.min(100, c.nitro + dt * 4);
