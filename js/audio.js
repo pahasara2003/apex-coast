@@ -1,6 +1,7 @@
 // Engines are loops from assets/cars/<id>.mp3, laid out by `sound` in cars.json; a synthesised V8 stands in until a file is there. Wind, tyres, nitro and impacts are synthesised.
 const IDLE = 1100, REDLINE = 8600, clamp = (x, a, b) => Math.max(a, Math.min(b, x));                            // the game's own rev range, as in physics.js
 const REAL = 12;                                                                                               // files (-20 LUFS) against the stand-in
+const LEAN = /Firefox/.test(navigator.userAgent);                                                                  // Firefox pays dearly for every volume and pitch command, so there only loops that are heard get them
 export class Sound {
   constructor() { this.muted = false; this.bank = {}; }
   load(k) {                                                                                                      // needs no key press, so the player's car can load while the menu is up
@@ -27,19 +28,19 @@ export class Sound {
   }
   pops(e, vol) { const { ac } = this; for (let n = 3 + Math.random() * 4 | 0, t = ac.currentTime + .05; n--; t += .04 + Math.random() * .13) { const [from, to] = e.sound.pops[Math.random() * e.sound.pops.length | 0], len = to - from, s = ac.createBufferSource(), g = ac.createGain(), v = vol * (.4 + Math.random() * .6); s.buffer = e.buf; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .002); g.gain.setValueAtTime(v, t + len * .6); g.gain.linearRampToValueAtTime(0, t + len); s.connect(g).connect(e.air); s.start(t, from, len); } }
   engine(e, car, vol, bend = 1, dull = 0) {
-    const t = this.ac.currentTime, off = car.parked, fresh = !e.rpm, set = (p, v, k) => { if (p.goal === v) return; p.goal = v; if (fresh && k < .02) p.value = v; else p.setTargetAtTime(v, t, k); };
+    const t = this.ac.currentTime, off = car.parked, fresh = !e.rpm, set = (p, v, k) => { if (p.goal === v || LEAN && p.goal !== undefined && v !== 0 && Math.abs(p.goal - v) < Math.abs(v) * .002) return; p.goal = v; if (fresh && k < .02) p.value = v; else p.setTargetAtTime(v, t, k); };
     const x = clamp((car.rpm - IDLE) / (REDLINE - IDLE), 0, 1), free = car.in.hand && Math.abs(car.fwd) < 1, foot = free ? (car.rpm < e.rpm - 3 ? 0 : .8) : car.in.gas, l = car.shift ? foot * .3 : foot;      // on the grid only the revs tell what the foot does
     if (!fresh && e.gear !== car.gear && !free) { e.cut.gain.setTargetAtTime(car.gear > e.gear ? .18 : .5, t, .007); e.cut.gain.setTargetAtTime(1, t + .07, .014); }
     if (foot > .6) e.hot = true; else if (foot < .2 && e.hot) { e.hot = false; if (x > .6 && e.sound?.pops?.length && !(t < e.quiet)) { e.quiet = t + 1; this.pops(e, 1); } }
     if (e.on) {
       const { idle, limit } = e.sound, r = idle + x * (limit - idle), mix = (list, vol) => list.forEach((q, i) => {      // neighbours turn in step and share only their low tones, so the fade lies between equal gain and equal power; the two throttles fade at equal power
-        const a = list[i - 1], b = list[i + 1], p = r < q.rpm ? a ? (r - a.rpm) / (q.rpm - a.rpm) : 1 : b ? (b.rpm - r) / (b.rpm - q.rpm) : 1; set(q.gain, p > 0 ? p ** .77 * vol : 0, .025); set(q.rate, r * bend / q.rpm, .018);
+        const a = list[i - 1], b = list[i + 1], p = r < q.rpm ? a ? (r - a.rpm) / (q.rpm - a.rpm) : 1 : b ? (b.rpm - r) / (b.rpm - q.rpm) : 1; const v = p > 0 ? p ** .77 * vol : 0, near = !LEAN || p > -.6; set(q.gain, LEAN && v < .004 ? 0 : v, .025); if (near) set(q.rate, r * bend / q.rpm, .018);
       }); mix(e.on, Math.sin(l * Math.PI / 2)); mix(e.off, Math.cos(l * Math.PI / 2)); set(e.o.gain, off ? 0 : vol * REAL * (.5 + .5 * l) * (.6 + .4 * x), off ? .3 : .04);           // a car that has finished and stands switches its engine off
     } else { const f0 = car.rpm / 120 * bend; set(e.a.frequency, f0, .018); set(e.b.frequency, f0 * 1.003, .018); set(e.lp.frequency, 380 + car.rpm * (.12 + .42 * l), .05); set(e.o.gain, off ? 0 : vol * (.34 + .66 * l) * (.55 + car.rpm / 14000), off ? .3 : .04); set(e.ng.gain, .05 + .35 * l * car.rpm / 8600, .04); }
     set(e.air.frequency, 20000 / (1 + dull), .08); e.rpm = car.rpm; e.gear = car.gear;
   }
   update(c, near, kind) {                                                                                        // kind: the cars.json entry of a car
-    if (!this.ac) return; const t = this.ac.currentTime, set = (p, v, k = .04) => p.setTargetAtTime(v, t, k), v = Math.abs(c.fwd);
+    if (!this.ac) return; const t = this.ac.currentTime, set = (p, v, k = .04) => { if (LEAN && p.goal !== undefined && Math.abs(p.goal - v) <= Math.abs(v) * .01) return; p.goal = v; p.setTargetAtTime(v, t, k); }, v = Math.abs(c.fwd);
     this.engine(this.voice('me', kind(c)), c, .42); if (near !== this.rival && !(t < this.hold)) { this.rival = near; this.hold = t + .5; }       // two rivals side by side must not take turns every frame
     const o = this.rival; if (o) {
       const e = this.voice('other', kind(o)), to = o.p.clone().sub(c.p), dist = Math.max(1, to.length()), closing = c.v.clone().sub(o.v).dot(to) / dist; to.applyQuaternion(c.q.clone().invert());

@@ -10,7 +10,7 @@ export const tidy = s => [...String(s ?? '').normalize('NFC').replace(/[\p{C}<>&
 const LETTERS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ', newRoom = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => LETTERS[b % 32]).join('');
 export const roomIn = text => /(?:^|#room=)([2-9A-HJ-NP-Z]{3})[\s-]?([2-9A-HJ-NP-Z]{3})$/i.exec(String(text).trim())?.slice(1).join('').toUpperCase();
 // Starting places by seat: computer cars in front, people behind them, taking turns from race to race
-export function deal(people, turn = 0) { const out = [], rest = [...Array(SEATS).keys()].filter(s => !people.includes(s)); rest.forEach((s, i) => { out[s] = i; }); people.forEach((s, i) => { out[s] = rest.length + (i + turn) % people.length; }); return out; }
+export function deal(people, turn = 0, mix = a => a) { const out = [], rest = mix([...Array(SEATS).keys()].filter(s => !people.includes(s))); rest.forEach((s, i) => { out[s] = i; }); people.forEach((s, i) => { out[s] = rest.length + (i + turn) % people.length; }); return out; }
 
 // Which car stands in which seat, the same on every screen: people drive what they chose, each computer driver the car of its own seat number, or one nobody has if that is taken
 export function rides(people, count) {                                                                         // people: seat -> { car }

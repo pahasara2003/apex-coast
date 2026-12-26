@@ -4,7 +4,7 @@
 
 A realistic 3D arcade racer for the browser. Five rivals and 8.8 km of misty north coast road: a harbor town, sea cliffs and a bridge, a fir-covered mountain pass, farmland and a highway, with nitro, drifting and ramps. Race alone or with up to five friends.
 
-The menu has four doors: **Race** against the computer, **Create room**, **Join room**, and **Garage** for your car, paint and name. In a race alone the computer drivers take the cars you left; in a room everybody drives their own. All cars are equally fast: only the bodywork differs. Every race is by day, at golden hour or at night, over one to three laps. Your best lap is kept in the browser, and later laps are timed against it. Each lap ends with its time in large letters, and the start line lights up as you come round to it: orange for a lap, white and chequered for the finish. There your car pulls onto the shoulder and stops by itself with its engine off; the results stay up until 20 seconds after the finish, then the menu returns.
+The menu has four entries: **Race** against the computer, **Create room**, **Join room**, and **Garage** for your car, paint and name. On a computer they stay in view on every page, and so does the choice of car and paint, in a room too. Drag the car, or press `A` and `D`, to turn it round; its maker's emblem stands behind it. Your name is on your number plates, front and back, and so is every other driver's. In a race alone the computer drivers take the cars you left; in a room everybody drives their own. All cars are equally fast: only the bodywork differs. Every race is by day, at golden hour or at night, over one to three laps. Your best lap is kept in the browser, and later laps are timed against it. Each lap ends with its time in large letters, and the start line lights up as you come round to it: orange for a lap, white and chequered for the finish. There your car pulls onto the shoulder and stops by itself with its engine off; the results stay up until 20 seconds after the finish, then the menu returns.
 
 ## Play
 
@@ -36,7 +36,11 @@ A phone plays in full screen, held sideways; the game asks for it before the men
 | Drift / Brake | drifts while you turn, brakes when you go straight, reverses once you stand |
 | Nitro | nitro; the blue ring shows how much is left |
 
-Under **Controls** or in the pause menu you can switch from arrows to tilting the phone; Drift / Brake then moves under the left thumb. iPhones do not let web pages fill the screen. There, use Share, then Add to Home Screen, and start the game from its icon, or play in the browser window.
+Under **Settings** or in the pause menu you can switch from arrows to tilting the phone; Drift / Brake then moves under the left thumb. iPhones do not let web pages fill the screen. There, use Share, then Add to Home Screen, and start the game from its icon, or play in the browser window.
+
+The picture adapts its resolution to the computer. Under **Settings** or in the pause menu, **High** keeps it at 90 % or more at the price of frame rate, and **Smooth** lets it go lower than **Auto** does.
+
+The computer drivers are Gandalf, Voldemort, Heisenberg, Harry Potter and Dumbledore. Every race deals out their pace and their places on the grid afresh, and each has good and bad spells on the way, so the one to beat is not always the same.
 
 Drifting, jumps, slipstreaming, close passes and taking rivals out all refill the nitro.
 
@@ -85,6 +89,8 @@ The glass panels are drawn by the game, not by CSS: `Glass` in `js/fx.js` finds 
 
 ### Cars
 
+`tools/cars/marks.mjs` measures where number plates and badges sit and adds them to `cars.json` as `marks`; run it again after a car model changes. The emblems are in `assets/cars/logos.json`.
+
 `assets/cars/cars.json` lists the cars in menu order, with their measurements in metres (nose towards +z, height from the road, z = 0 midway between the axles). Each has two files: `<id>.glb` (`body_hi`, `wheel_hi`, `caliper`) for the car driven here and `<id>_lo.glb` (`body_lo`, `wheel_lo`) for all others. The light ones load at the start, a full one when it is picked. A new car needs an entry and its two files, no code (`tools/cars/README.md` shows how the others were made); wheels, lamps, flames, collision box, outline and the driver's view follow from them.
 
 `<id>.mp3` holds the engine: short loops at rising revs, on and off throttle, and a few crackles for lifting off. `sound` in `cars.json` says where each one lies: `idle` and `limit` in rpm, `on` and `off` as `[rpm, start, end]` in seconds, `pops` as `[start, end]`. The player in `js/audio.js` fades between neighbours, bends their pitch to the revs, and maps the game's rev range onto that of the real engine. A car without a file gets a synthesised V8.
@@ -113,6 +119,7 @@ The browser tests need `playwright-core`; set `PW` to a folder that has it in `n
 - Concept car: based on [Car Concept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept), © Darmstadt Graphics Group GmbH, original model by Unity Fan, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Changed: logos removed, parts merged and simplified, wing, light bar, diffuser and exhausts added.
 - The other cars were modelled for this game after dimension drawings of the real ones, without badges. Their names and shapes belong to their makers, who have nothing to do with this game.
 - Engine sounds: built by `tools/cars/shared/engine.py` from each engine's firing order and the strength of its tones, measured in recordings of the real cars. Three loops of the Audi are cut from [Audi R8 Idling Reving Backfire](https://freesound.org/people/Jonas_Jocys/sounds/457733/) by Jonas_Jocys, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), changed: cut into loops and levelled.
+- Car makers' emblems: outlines from [Simple Icons](https://simpleicons.org) (CC0), coloured in `js/car.js`. The emblems and car names are trademarks of their owners. This is a free fan project without any connection to them, or to the owners of the characters the computer drivers are named after.
 - Sky, ground, rock and plant scans: [Poly Haven](https://polyhaven.com), CC0.
 - [three.js](https://threejs.org) and [PeerJS](https://peerjs.com), MIT.
 - Typefaces, SIL Open Font License, both modified and renamed: Apex Sans from [Mona Sans](https://github.com/github/mona-sans) (fewer weights and characters, plain zero in the tabular figures) and Apex Condensed from Saira (digits of equal width), used on signs. The licence texts are in `assets/fonts/` and `vendor/`.

@@ -14,7 +14,7 @@ import { Room, SEATS, tidy, roomIn, deal, rides, pack, follow, settle } from './
 
 const $ = i => document.getElementById(i), V3 = THREE.Vector3, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PAINTS = [['Signal red', '#a80c0c', '#ee3b30'], ['Tangerine', '#cc3a02', '#ff7a2e'], ['Racing yellow', '#e0b000', '#ffdc2e'], ['Acid lime', '#7d9a05', '#b4d62a'], ['Lagoon', '#03606e', '#1fb3c4'], ['Deep blue', '#07204f', '#3f74dd'], ['Salt white', '#d9dcdc', '#cfd5da'], ['Jet black', '#07080a', '#8b93a0']];     // name, paint, and the brighter tone that stands for it on screen
-const RIVALS = [['Vela', '#c9cdd0', '#e6ebf0'], ['Marrow', '#0d1013', '#7b8596'], ['Isidro', '#d08a00', '#f5ae1b'], ['Quill', '#0b3f8f', '#4f94ff'], ['Tamsin', '#4c0f52', '#d071dc']];
+const RIVALS = [['Gandalf', '#c9cdd0', '#e6ebf0'], ['Voldemort', '#0d1013', '#7b8596'], ['Heisenberg', '#d08a00', '#f5ae1b'], ['Harry Potter', '#0b3f8f', '#4f94ff'], ['Dumbledore', '#4c0f52', '#d071dc']];
 
 const TIMES = { day: 'Day', golden: 'Golden hour', night: 'Night' }; let time = 'golden'; try { time = TIMES[localStorage.time] ? localStorage.time : time; } catch { }
 let myName = '', paint = 0; try { myName = tidy(localStorage.name); paint = Math.max(0, PAINTS.findIndex(p => p[1] === localStorage.paint)); } catch { }
@@ -25,14 +25,14 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = Object.assign(new THREE.Scene(), { matrixWorldAutoUpdate: false }), cam = new THREE.PerspectiveCamera(60, 1, .25, 9000), sound = new Sound();
 
 // ---- race state ----
-const me = new Car(T, 'You'), rivals = RIVALS.map(([n]) => new Car(T, n)), cars = [me, ...rivals], drivers = cars.map((c, i) => new Driver(c, i ? [0, 1.0, .985, .97, .95, .93][i] : .96, i ? [0, 0, .6, -.6, 1, -1][i] : 0));
+const me = new Car(T, 'You'), rivals = RIVALS.map(([n]) => new Car(T, n)), cars = [me, ...rivals], drivers = cars.map((c, i) => new Driver(c, i ? .985 : .96, i ? [0, 0, .6, -.6, 1, -1][i] : 0));
 const info = cars.map((c, i) => ({ name: c.name, tone: i ? RIVALS[i - 1][2] : PAINTS[0][2], seat: i, grid: i || 6 }));
 // Seats: car 0 is always the one driven here. Alone that is seat 0; in a room everybody keeps the seat the host gave them, and a computer driver has every seat without a person.
-let garage = null, ride = 0, net = null, seats = info.map(d => d.seat), humans = new Set([0]), slots = deal([0]), race = 0, turn = 0, at = 0;                  // at: when the lights go out, on the host's clock
+let crest = null, garage = null, ride = 0, net = null, seats = info.map(d => d.seat), humans = new Set([0]), slots = deal([0]), race = 0, turn = 0, at = 0;                  // at: when the lights go out, on the host's clock
 const mycard = () => ({ name: myName, paint, car: ride });
 function cast(people = new Map([[0, mycard()]]), seat = 0) {
   seats = [seat, ...info.keys()].filter((s, i) => !i || s !== seat); humans = new Set(people.keys()); const drive = garage && rides(people, garage.list.length);
-  cars.forEach((c, i) => { const s = seats[i], p = people.get(s), r = RIVALS[s - 1]; c.far = false; c.name = i ? p?.name || r[0] : myName || 'You'; Object.assign(info[i], { name: c.name, tone: p ? PAINTS[p.paint][2] : r[2], seat: s }); models[i]?.paint(p ? PAINTS[p.paint][1] : r[1]); if (drive) { c.shape = garage.shapes[drive[s]]; models[i]?.wear(drive[s]); } }); board.who();
+  cars.forEach((c, i) => { const s = seats[i], p = people.get(s), r = RIVALS[s - 1]; c.far = false; c.name = i ? p?.name || r[0] : myName || 'You'; Object.assign(info[i], { name: c.name, tone: p ? PAINTS[p.paint][2] : r[2], seat: s }); models[i]?.paint(p ? PAINTS[p.paint][1] : r[1]); models[i]?.name(i ? c.name : myName); if (drive) { c.shape = garage.shapes[drive[s]]; models[i]?.wear(drive[s]); } }); board.who();
 }
 const timing = new Timing(T.len, [PLACES[1][1], PLACES[2][1]]); try { const q = JSON.parse(localStorage.record); if (q.lap > 0 && q.sec.length === 3 && q.tr.length === Math.floor(T.len / 20) + 1) timing.record = q; } catch { }
 let board, state = 'load', clock = 0, wall = 0, count = 0, lamp = 0, view = 0, auto = false, wrong = 0, shake = 0, drifted = 0, order = cars, models = [], world, post, smoke, sparks, skids, glow, tails;
@@ -49,13 +49,13 @@ const park = () => {
   [...seats].sort((a, b) => humans.has(b) - humans.has(a) || a - b).forEach((s, i) => cars[seats.indexOf(s)].reset(T.startS + LINE[i][0], LINE[i][1]));
 };
 function start() {
-  const hold = 3.9 + Math.random() * .9; if (!net) { cast(); slots = deal([0]); return line(hold); } if (!net.host) return;
-  const m = { k: 'start', race: race + 1, at: net.time() + hold + .3, hold, laps, time, people: [...net.people], slots: deal([...net.people.keys()], turn++) }; net.busy = true; net.share(); net.tell(m); together(m);
+  const hold = 3.9 + Math.random() * .9; if (!net) { cast(); slots = deal([0], 0, mix); return line(hold); } if (!net.host) return;
+  const m = { k: 'start', race: race + 1, at: net.time() + hold + .3, hold, laps, time, people: [...net.people], slots: deal([...net.people.keys()], turn++, mix) }; net.busy = true; net.share(); net.tell(m); together(m);
 }
 function together(m) { race = m.race; at = m.at; laps = clamp(m.laps | 0, 1, 3); if (m.time !== time && TIMES[m.time]) pickTime(m.time); cast(new Map(m.people), net.seat); slots = m.slots; cars.forEach((c, i) => { c.far = net.host ? i > 0 && humans.has(seats[i]) : i > 0; }); line(clamp(m.hold, 1, 9)); }
-let hold = 0;
+let hold = 0, form = []; const mix = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(x => x[1]);      // form: who is quick today, and each driver's good and bad spells: pace, phase, seconds
 const kind = c => garage.list[models[cars.indexOf(c)].worn.i];                                                 // the car a seat drives, as in cars.json
-function line(seconds) { models[0].rush(); grid(); show(null); state = 'count'; count = hold = seconds; board.lights(0); $('hint').hidden = false; camT = null; sound.start(cars.map(kind)); document.activeElement?.blur(); }
+function line(seconds) { models[0].rush(); grid(); form = mix([1, .993, .986, .979, .972]).map(k => [k, Math.random() * 6.3, 19 + Math.random() * 16]); show(null); state = 'count'; count = hold = seconds; board.lights(0); $('hint').hidden = false; camT = null; sound.start(cars.map(kind)); document.activeElement?.blur(); }
 const menu = () => { if (net?.host && net.busy) { net.busy = false; net.tell({ k: 'stop' }); net.share(); } else if (net && state !== 'menu') net.tell({ k: 'out' }); state = 'menu'; park(); board.lights(-1); board.menu(); sound.ac?.suspend(); show('menu'); open(net ? 'room' : 'home'); };
 const over = () => !net || [...humans].every(s => cars[seats.indexOf(s)].time);                                  // the results wait for the last person, not for the computer cars
 function finish() {
@@ -93,7 +93,7 @@ function tick() {
   clock += H; const ai = (slow = (slow + 1) % 4) === 0;
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i]; if (c.far) { settle(c, H); if (ai && !c.parked && clock - c.heard > .7) drivers[i].update(H * 4, cars); }                 // nothing heard for a while: keep it on the road until the next report
-    else if (ai && (i || auto || state === 'done')) { const gap = [...humans].reduce((a, s) => { const g = cars[seats.indexOf(s)].prog - c.prog; return Math.abs(g) < Math.abs(a) ? g : a; }, 1e9), k = i && state === 'race' ? clamp(gap / 700, -.09, .08) : 0; drivers[i].update(H * 4, cars, 1 + k); c.power = 1 + clamp(gap / 900, -.12, .12) * (i ? 1 : 0); if (c.time) { c.in.nitro = false; } }
+    else if (ai && (i || auto || state === 'done')) { const gap = [...humans].reduce((a, s) => { const g = cars[seats.indexOf(s)].prog - c.prog; return Math.abs(g) < Math.abs(a) ? g : a; }, 1e9), k = i && state === 'race' ? clamp(gap / 700, -.09, .08) : 0; if (i && form.length) { const [pace, at, wave] = form[i - 1]; drivers[i].skill = pace + .014 * Math.sin(clock / wave * 6.3 + at); } drivers[i].update(H * 4, cars, 1 + k); c.power = 1 + clamp(gap / 900, -.12, .12) * (i ? 1 : 0); if (c.time) { c.in.nitro = false; } }
     if (!i && state === 'done') {                                                                                         // over the line: onto the shoulder, brake hard and stay there; the others drive on past
       const I = c.in, go = c.fwd > 1.5, tight = clock - c.time < 2 && (Math.abs(c.d) < T.halfAt(c.s) - 1 || rivals.some(o => { const g = c.prog - o.prog; return g > -5 && g < 45 && Math.abs(o.d - c.d) < 2.9; })), ease = clamp((rest += tight ? 0 : H) / 1, 0, 1); c.v.multiplyScalar(Math.max(0, 1 - (.22 + 7 / Math.max(1, c.v.length())) * ease * H));
       I.gas = 0; I.nitro = false; I.brake = go ? ease : 0; I.hand = !go; if (!go) c.parked = true;
@@ -135,23 +135,33 @@ const spaced = id => id.slice(0, 3) + ' ' + id.slice(3);
 
 // ---- menu pages ----
 const note = t => { $('why2').textContent = $('why3').textContent = t; };
+const wide = matchMedia('(min-width:1101px)'), pc = () => wide.matches && !touch.on; let turned = 0, spin = 0, lift = 0, grip = null;      // the car stands on a turntable: angle, speed, camera height, and the pointer that holds it
 const HOLD = { home: 'home', race: 'race', join: 'race', keys: 'race', garage: 'garage', room: 'room' }; let page = 'home', sure = 0;
 function open(p) {
-  const from = page; page = p; sure = 0; $('menu').dataset.page = p; for (const [id, on] of [['p-home', 'home'], ['p-setup', 'race room'], ['p-join', 'join'], ['p-garage', 'garage'], ['p-keys', 'keys']]) $(id).hidden = !on.split(' ').includes(p);
-  const next = SHOTS[HOLD[p]], cut = next.s !== shot.s; shot = next; if (cut) now = { ...shot }; park(); roster();
+  const from = page; page = p; sure = 0; $('menu').dataset.page = p; for (const [id, on] of [['p-setup', 'race room'], ['p-join', 'join'], ['p-garage', 'garage'], ['p-keys', 'keys']]) $(id).hidden = !on.split(' ').includes(p);
+  for (const t of document.querySelectorAll('.tile')) t.classList.toggle('on', t.dataset.to === (p === 'home' ? from === 'home' || from === 'keys' ? 'race' : from : p));
+  const next = framed(), cut = next.s !== shot.s; shot = next; if (cut) now = { ...shot }; park(); roster();
   (p === 'home' ? document.querySelector(from === 'keys' ? '#tokeys' : `.tile[data-to=${from}]`) || document.querySelector('.tile.on') : p === 'join' ? $(touch.on ? 'esc' : 'code') : p === 'garage' ? touch.on ? $('esc') : $('carlist').querySelector(':checked') : p === 'keys' ? $('esc') : $('go').disabled ? $('copy') : $('go')).focus({ preventScroll: true });
+}
+const framed = () => ({ ...SHOTS[HOLD[page]], ...pc() && WIDE[HOLD[page]] });
+function dock() {                                                                                               // on a computer the car and paint choice stays below the car on every page, on a phone it is part of the garage
+  const on = pc(), box = on ? $('dock') : document.querySelector('#p-garage .col'); document.body.classList.toggle('pc', on); if ($('carpick').parentNode === box) return; const at = document.activeElement; on ? box.append($('carpick'), $('paintpick')) : box.firstElementChild.after($('carpick'), $('paintpick')); if (at?.name === 'car' || at?.name === 'paint') at.focus(); shot = framed();
+}
+function visit(to) {                                                                                            // from any page straight to any other
+  if (net?.ready && /race|join/.test(to)) return; note(''); if (to === 'garage' || to === 'keys') return open(to); if (to === 'room' && net && (net.ready || net.host)) return open('room'); if (net) leave(); to === 'room' ? join() : open(to);
 }
 function goBack() {
   if (page === 'home') return; if (net?.ready && page !== 'room') return open('room'); if (page === 'room' && net && !sure) { sure = setTimeout(() => { sure = 0; roster(); }, 3500); return roster(); }                       // a room is not closed by one stray key
   clearTimeout(sure); if (net) leave(); note(''); open('home');
 }
 function steerMenu(e) {                                                                                          // arrows walk through the page, a group of choices counts as one stop
-  if (e.key === 'Escape') { e.preventDefault(); return goBack(); } const at = document.activeElement, text = at?.type === 'text', side = /^Arrow(Left|Right)$/.test(e.key); if (!/^Arrow/.test(e.key) || side && (text || at?.type === 'radio')) return;
+  if (e.key === 'Escape') { e.preventDefault(); return goBack(); } const at = document.activeElement, text = at?.type === 'text'; if (!text && !e.ctrlKey && !e.metaKey && /^Key[AD]$/.test(e.code)) spin = e.code === 'KeyA' ? -2.2 : 2.2; const side = /^Arrow(Left|Right)$/.test(e.key); if (!/^Arrow/.test(e.key) || side && (text || at?.type === 'radio')) return;
   const stops = [...$('menu').querySelectorAll('button:enabled, input:enabled')].filter(x => x.offsetParent && (x.type !== 'radio' || x.checked)), i = stops.indexOf(at), n = stops[i + (/Right|Down/.test(e.key) ? 1 : -1)]; e.preventDefault(); (i < 0 ? stops[0] : n)?.focus();
 }
 function roster() {                                                                                             // what the open page says: who is in, and what a guest may touch
   const guest = net && !net.host, wait = net && !net.ready, host = net?.people.get(0)?.name; for (const id of ['times', 'laps']) $(id).closest('fieldset').disabled = !!guest;
   for (const [id, v] of [['times', time], ['laps', String(laps)]]) for (const r of $(id).querySelectorAll('input')) r.checked = r.value === v; if (!models.length) return;
+  for (const t of document.querySelectorAll('.tile')) t.disabled = !!net?.ready && /race|join/.test(t.dataset.to); document.querySelector('.tile[data-to=room] b').textContent = net?.ready ? (guest ? 'Room' : 'Your room') : 'Create room';
   $('esc').hidden = page === 'home'; $('hint2').hidden = page !== 'home'; $('escword').textContent = page !== 'room' ? 'Back' : sure ? (guest ? 'Press again to leave the room' : 'Press again to close the room for everyone') : guest ? 'Leave room' : 'Close room';
   $('heading').textContent = page !== 'room' ? 'Race' : wait ? 'Opening room' : guest ? `${host}’s room` : 'Your room'; $('invite').hidden = page !== 'room'; $('count').textContent = page !== 'room' || wait ? '' : `${humans.size} of ${SEATS} drivers here${humans.size < SEATS ? `, computer drivers take the other ${SEATS - humans.size}` : ''}`; $('dist').textContent = `${(T.len * laps / 1000).toFixed(1)} km`;
   $('lineup').replaceChildren(...(page !== 'race' ? [] : info.slice(1).map((d, i) => { const li = document.createElement('li'), n = document.createElement('b'), k = document.createElement('span'); li.style.setProperty('--c', d.tone); n.textContent = d.name; k.textContent = kind(cars[i + 1]).name; li.append(document.createElement('i'), n, k); return li; })));
@@ -162,7 +172,7 @@ function roster() {                                                             
 const tag = new V3; function labels() {                                                                          // names stand above the cars in the room
   if (page !== 'room') return; const w = innerWidth, h = innerHeight, rows = [[], []];
   [...$('seats').children].forEach((li, i) => { const back = cars[i].s > T.startS + 18; tag.copy(cars[i].p); tag.y += back ? 1.05 : 2.1; tag.project(cam); li.half ||= li.offsetWidth / 2 + 5; li.from ??= (q => q < w / 2 ? q : 0)(document.querySelector('#p-setup .col').getBoundingClientRect().right); rows[+back].push({ li, x: (tag.x + 1) / 2 * w, y: (1 - tag.y) / 2 * h }); });      // measured once: roster() makes new ones when a text changes
-  for (const row of rows) { row.sort((a, b) => a.x - b.x); for (let n = 0; n < 8; n++) for (let i = 0; i < row.length; i++) { if (!i) { row[0].x = Math.max(row[0].x, row[0].li.from + row[0].li.half); continue; } const a = row[i - 1], b = row[i], o = a.li.half + b.li.half - (b.x - a.x); if (o > 0) { a.x -= o / 2; b.x += o / 2; } } for (const { li, x, y } of row) li.style.transform = `translate(${clamp(x, li.half + 8, w - li.half - 8).toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%) skewX(-8deg)`; }
+  for (const row of rows) { row.sort((a, b) => a.x - b.x); for (let n = 0; n < 8; n++) for (let i = 0; i < row.length; i++) { if (!i) { row[0].x = Math.max(row[0].x, row[0].li.from + row[0].li.half); continue; } const a = row[i - 1], b = row[i], o = a.li.half + b.li.half - (b.x - a.x); if (o > 0) { a.x -= o / 2; b.x += o / 2; } } for (const { li, x, y } of row) li.style.transform = `translate(${clamp(x, li.half + 8, w - li.half - 8).toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-100%)`; }
 }
 
 // ---- rewards: nitro is earned by driving well ----
@@ -192,12 +202,15 @@ function effects(dt) {
 
 // ---- camera ----
 const SHOTS = { home: { s: 1612, d: 1, yaw: -.62, dist: 8.6, h: .42, up: -.32, side: 0, fov: 35 }, race: { s: 1612, d: 1, yaw: -.5, dist: 9.6, h: .45, up: .02, side: -1.75, fov: 35 }, garage: { s: 1612, d: 1, yaw: -.86, dist: 9, h: .4, up: .02, side: -1.45, fov: 35 }, room: { s: 0, d: 0, yaw: -.13, dist: 14, h: 1.15, up: 1.1, side: -2.9, fov: 38 } };
+const WIDE = { home: { side: -1.5, up: .38, dist: 9.8 }, race: { side: -2.15, up: .42, dist: 10.6 }, garage: { side: -2.15, up: .42, dist: 10.6 }, room: { side: -3.4, up: .3, dist: 15.5 } };                 // on a computer: room for the entries, the page and the cars below
 let camT = null, fov = 60, swing = 0, shot = SHOTS.home, now = { ...shot }, cine = false; const dir = new V3, look = new V3, f = new V3, tmp = new V3, G = {};
 function camera(dt) {
   f.set(0, 0, 1).applyQuaternion(me.q); const v = Math.max(0, me.fwd);
+  if (crest) crest.visible = state === 'menu' && !cine && (page === 'garage' || pc() && page !== 'room' && page !== 'keys');
   if (state === 'load' || state === 'menu' || cine) { f.set(0, 0, 1).applyQuaternion(star().q);                                                                    // the menu: a slow drift around the car, with room beside it for the page
     swing += dt * (calm ? 0 : .1); for (const k in shot) if (k !== 's') now[k] += (shot[k] - now[k]) * (1 - Math.exp(-dt * 4)); const wide = cam.aspect > 1.2, c = star(), a = Math.atan2(f.x, f.z) + now.yaw + Math.sin(swing) * (page === 'room' ? .03 : .07); tmp.set(Math.sin(a), 0, Math.cos(a));
-    cam.position.copy(c.p).addScaledVector(tmp, now.dist * (wide ? 1 : 1.3)); cam.position.y += now.h + .08 * Math.sin(swing * .7); look.copy(c.p); if (wide) look.addScaledVector(new V3(tmp.z, 0, -tmp.x), now.side); look.y += now.up; cam.up.set(0, 1, 0); cam.lookAt(look); fov = now.fov;
+    cam.position.copy(c.p).addScaledVector(tmp, now.dist * (wide ? 1 : 1.3)); cam.position.y += now.h + lift + .08 * Math.sin(swing * .7); look.copy(c.p); if (wide) look.addScaledVector(new V3(tmp.z, 0, -tmp.x), now.side); look.y += now.up; cam.up.set(0, 1, 0); cam.lookAt(look); fov = now.fov;
+    if (crest) { crest.userData.show(models[0].worn?.i ?? ride); crest.position.copy(c.p).addScaledVector(tmp, -3.2); crest.position.y += 1.72; crest.material.color.setScalar(world?.light.name === 'night' ? .7 : 2.4); crest.rotation.y = Math.atan2(tmp.x, tmp.z); }
   }
   else if (state === 'done' && !$('end').hidden) { swing += dt * .3; const side = -Math.sign(me.d) || 1, a = Math.atan2(T.rx[me.idx] * side, T.rz[me.idx] * side) + Math.sin(swing) * .95; cam.position.copy(me.p).add(tmp.set(Math.sin(a) * 8.6, 1.7, Math.cos(a) * 8.6)); look.copy(me.p); if (cam.aspect > 1.2) look.addScaledVector(new V3(Math.cos(a), 0, -Math.sin(a)), -3.1); cam.up.set(0, 1, 0);           // from the road side, clear of posts and barrier
     cam.lookAt(look); fov = 50; }
@@ -223,17 +236,20 @@ async function steerBy(to) {
 const settings = () => { if (net?.host) { net.set = { time, laps }; net.share(); } };
 function setup() {
   const names = document.querySelectorAll('.name.text'); board = buildHud(T, timing, cars, info);
-  const mine = () => { $('paintname').textContent = PAINTS[paint][0]; $('mypaint').style.setProperty('--c', PAINTS[paint][1]); info[0].tone = PAINTS[paint][2]; info[0].name = me.name = $('myname').textContent = myName || 'You'; board.who(); net?.rename(mycard()); }; mine();
+  const mine = () => { $('paintname').textContent = PAINTS[paint][0]; $('mypaint').style.setProperty('--c', PAINTS[paint][1]); info[0].tone = PAINTS[paint][2]; info[0].name = me.name = $('myname').textContent = myName || 'You'; models[0]?.name(myName); board.who(); net?.rename(mycard()); }; mine();
   for (const n of names) { n.value = myName; n.oninput = () => { myName = tidy(n.value); for (const o of names) if (o !== n) o.value = myName; mine(); try { localStorage.name = myName; } catch { } }; n.onchange = () => { n.value = myName; }; }
   choices('paintlist', 'paint', PAINTS.map(p => [p[1], p[0], p[1]]), PAINTS[paint][1], c => { paint = PAINTS.findIndex(p => p[1] === c); models[0]?.paint(c); mine(); });
   choices('times', 'time', Object.entries(TIMES).map(([k, v]) => [k, v, null, `assets/time_${k}.webp`]), time, k => { if (world) pickTime(k); else time = k; settings(); }); choices('laps', 'laps', [['1', '1'], ['2', '2'], ['3', '3']], String(laps), n => { laps = +n; settings(); roster(); });
+  let q = 'auto'; try { q = QUALITY[localStorage.quality] ? localStorage.quality : q; } catch { } choices('quality', 'quality', Object.entries(QUALITY).map(([k, v]) => [k, v[0]]), q, quality); quality(q); $('tapquality').onclick = () => { const k = Object.keys(QUALITY); quality(k[(k.indexOf($('tapquality').value) + 1) % k.length]); };
   choices('ways', 'way', [['taps', 'Arrows'], ['tilt', 'Tilt']], way, steerBy); pads(keys); $('padpause').onclick = pause; for (const b of document.querySelectorAll('.full')) b.onclick = () => fill();
   $('tapcam').onclick = () => { view = (view + 1) % 3; resume(); }; $('tapback').onclick = () => { respawn(me); resume(); }; $('tapmute').onclick = () => { sound.mute(!sound.muted); $('tapmute').textContent = sound.muted ? 'Sound on' : 'Sound off'; }; $('tapway').onclick = () => steerBy(way === 'tilt' ? 'taps' : 'tilt');
   watch(own => { for (const b of document.querySelectorAll('.full span')) b.textContent = filled() ? 'Exit fullscreen' : 'Fullscreen'; if (!filled() && !own && state === 'race' && !net && !auto) pause(); });                   // Esc leaves the full screen and lands in the pause menu
   if (way === 'tilt') window.DeviceOrientationEvent?.requestPermission ? addEventListener('click', () => steerBy('tilt'), { once: true }) : steerBy('tilt');
   const link = () => `${location.origin}${location.pathname}#room=${net.id}`; $('copy').onclick = async () => { if (shares()) return navigator.share({ title: 'Apex Coast', url: link() }).catch(() => { }); try { await navigator.clipboard.writeText(link()); $('copy').textContent = 'Copied'; setTimeout(roster, 2500); } catch { prompt('Send this link to your friends', link()); } };
-  for (const b of document.querySelectorAll('[data-to]')) b.onclick = () => b.dataset.to === 'room' ? join() : open(b.dataset.to); $('esc').onclick = goBack;
-  for (const t of document.querySelectorAll('.tile')) { t.onpointerenter = e => { if (e.pointerType === 'mouse') t.focus({ preventScroll: true }); }; t.onfocus = () => { for (const o of document.querySelectorAll('.tile')) o.classList.toggle('on', o === t); }; }
+  for (const b of document.querySelectorAll('[data-to]')) b.onclick = () => visit(b.dataset.to); $('esc').onclick = goBack;
+  for (const t of document.querySelectorAll('.tile')) { t.onpointerenter = e => { if (e.pointerType === 'mouse' && page === 'home') t.focus({ preventScroll: true }); }; t.onfocus = () => { if (page !== 'home') return; for (const o of document.querySelectorAll('.tile')) o.classList.toggle('on', o === t); }; }
+  const M = $('menu'); M.onpointerdown = e => { if (e.button || e.target.closest('button, input, label, .col, .tiles, #dock')) return; grip = { x: e.clientX, y: e.clientY, t: e.timeStamp }; M.setPointerCapture(e.pointerId); M.classList.add('held'); };
+  M.onpointermove = e => { if (!grip) return; const d = (e.clientX - grip.x) * .0075; turned += d; spin = d / Math.max(.004, (e.timeStamp - grip.t) / 1000); lift = clamp(lift + (e.clientY - grip.y) * .008, -.25, 2.6); grip = { x: e.clientX, y: e.clientY, t: e.timeStamp }; }; M.onpointerup = M.onpointercancel = e => { if (grip && e.timeStamp - grip.t > 80) spin = 0; grip = null; M.classList.remove('held'); };
   $('p-join').onsubmit = e => { e.preventDefault(); if (net) return; const id = roomIn($('code').value); if (id) join(id); else { note('A room code has six letters and numbers, like ABC 234.'); $('code').focus(); } };
   addEventListener('hashchange', () => { if (!roomIn(location.hash) || !world) return; if (net) { const r = net; net = null; r.close(); if (state !== 'menu') menu(); } invited(); });
 }
@@ -249,10 +265,11 @@ function hud() {
 }
 
 // ---- frame loop with a resolution governor for laptops ----
-let last = 0, hudIn = 0, still = 0, cap = Math.min(devicePixelRatio, small() ? 2 : 1.5); const gov = small() ? new Governor(.75, .55) : new Governor();
+let last = 0, hudIn = 0, still = 0, cap = Math.min(devicePixelRatio, small() ? 2 : 1.5); const gov = new Governor(), QUALITY = { auto: ['Auto', ...small() ? [.75, .55] : [.9, .75]], high: ['High', 1, .9], smooth: ['Smooth', .75, .6] };
+function quality(q) { const [name, start, min] = QUALITY[q]; gov.use(start, min); if (world) rescale(); try { localStorage.quality = q; } catch { } for (const r of $('quality').querySelectorAll('input')) r.checked = r.value === q; $('tapquality').textContent = `Picture: ${name}`; $('tapquality').value = q; }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setPixelRatio(1); renderer.setSize(Math.round(w * cap), Math.round(h * cap), false); rescale(); cam.aspect = w / h; cam.updateProjectionMatrix(); }
 function rescale() { const k = cap * gov.scale, h = Math.round(innerHeight * k); post?.size(Math.round(innerWidth * k), h); }
-addEventListener('resize', () => { resize(); still = 0; if (post?.glass) post.glass.stale = true; });
+addEventListener('resize', () => { resize(); if (models.length) dock(); still = 0; if (post?.glass) post.glass.stale = true; });
 function frame(now) {
   requestAnimationFrame(frame); const raw = (now - last) / 1000; last = now; const dt = clamp(raw, .001, .05); if (state === 'load') return; still = state === 'pause' ? still + dt : 0; if (still > .5) return; step(dt); draw(dt);                     // paused: the picture stands, so stop drawing it
   if (gov.tick(raw)) rescale();
@@ -263,7 +280,7 @@ function step(dt) {
     count = net ? at - net.time(last / 1000) : count - dt; const n = clamp(Math.floor((hold - count) / .65), 0, 5); board.lights(n); if (n > lamp) sound.beep(520, .18); lamp = n; if (count <= 0) { state = 'race'; lamp = 0; board.lights(0); sound.beep(1040, .6); for (const c of cars) c.in.hand = false; }
   }
   if (state !== 'menu') { if (net && live()) { const t = net.time(last / 1000) - at; clock = Math.max(clock, t - .4); acc = t - clock; } else acc += dt; while (acc >= H) { acc -= H; tick(); } reward(dt); effects(dt); }
-  cars.forEach((c, i) => models[i].sync(c, wall)); if (state !== 'menu' && (hudIn -= dt) <= 0) { hudIn = .066; hud(); } const near = rivals.reduce((a, c) => c.p.distanceToSquared(me.p) < a.p.distanceToSquared(me.p) ? c : a); if (state === 'menu') sound.load(kind(me)); else sound.update(me, near, kind);
+  cars.forEach((c, i) => models[i].sync(c, wall)); if (state === 'menu') { if (!grip) { turned += spin * dt; spin *= Math.exp(-dt * 3.2); } models[0].turn(turned); } if (state !== 'menu' && (hudIn -= dt) <= 0) { hudIn = .066; hud(); } const near = rivals.reduce((a, c) => c.p.distanceToSquared(me.p) < a.p.distanceToSquared(me.p) ? c : a); if (state === 'menu') sound.load(kind(me)); else sound.update(me, near, kind);
 }
 // Headlights: the player's beam is worked out inside every material, from these four uniforms
 const beamAt = new V3, quat = new THREE.Quaternion;
@@ -274,16 +291,16 @@ function headlight() {                                                          
 }
 const endA = new V3(), endB = new V3(), back = new V3();                                       // each car's lamps: from x, to x, height, along, half thickness
 function rearLights() { rivals.forEach((c, i) => { const m = models[i + 1], l = m.brake.emissiveIntensity * 1.6; back.set(0, 0, -1).applyQuaternion(c.q); for (let j = 0; j < 4; j++) { const [x0, x1, y, z, r] = m.lamps[j] || [0, 0, 0, 0, 0]; tails.set(i * 4 + j, endA.set(x0, y - CG, z + AXLES).applyQuaternion(c.q).add(c.p), endB.set(x1, y - CG, z + AXLES).applyQuaternion(c.q).add(c.p), r, r ? [l, l * .035, l * .015] : [0, 0, 0], 0, back, 0, 22); } }); }
-function draw(dt) { camera(dt); const racing = state === 'race' && !cine && $('pause').hidden; post.glass.tags(cars, info, cam, dt, (state === 'race' || state === 'count') && !cine && $('pause').hidden && $('flash').hidden); headlight(); post.fin.uniforms.lens.value = state === 'menu' ? cam.position.distanceTo(star().p) + (page === 'room' ? 9 : 2.2) : 0; if (state === 'menu') labels(); if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); glow.update(state === 'menu' || state === 'count' ? 1e9 : T.len * (me.lap + 1) - me.prog, state === 'menu' ? 9 : clock - me.lapStart, me.lap >= laps - 1, wall, me.time); scene.updateMatrixWorld(); rearLights(); post.render(scene, cam, models.map(m => m.root), dt, cine && state !== 'menu', racing && !$('mirror').hidden ? me : null); }      // motion blur only for the menu's still pictures: in a race it smears the scenery
+function draw(dt) { camera(dt); const racing = state === 'race' && !cine && $('pause').hidden; post.glass.tags(cars, info, cam, dt, (state === 'race' || state === 'count') && !cine && $('pause').hidden && $('flash').hidden); headlight(); post.fin.uniforms.lens.value = state === 'menu' ? cam.position.distanceTo(star().p) + (page === 'room' ? 9 : 4) : 0; if (state === 'menu') labels(); if (state !== 'menu') board.gauge(post.glass.u, dt, clock); world.update(wall, cam); glow.update(state === 'menu' || state === 'count' ? 1e9 : T.len * (me.lap + 1) - me.prog, state === 'menu' ? 9 : clock - me.lapStart, me.lap >= laps - 1, wall, me.time); scene.updateMatrixWorld(); rearLights(); post.render(scene, cam, models.map(m => m.root), dt, cine && state !== 'menu', racing && !$('mirror').hidden ? me : null); }      // motion blur only for the menu's still pictures: in a race it smears the scenery
 
-async function pickTime(name) { time = name; await world.setTime(name); if (time !== name) return; for (const m of models) m.root.visible = false; world.bake(); for (const m of models) m.root.visible = true; post.gain(world.light.gain); for (const m of models) m.night(U.uHI.value); try { localStorage.time = name; } catch { } }
+async function pickTime(name) { time = name; await world.setTime(name); if (time !== name) return; for (const m of models) m.root.visible = false; world.bake(); for (const m of models) m.root.visible = true; post.gain(world.light.gain); for (const m of models) m.night(world.light.beam); try { localStorage.time = name; } catch { } }
 async function boot() {
   setup(); park(); board.menu(); requestAnimationFrame(frame); const lap = document.querySelector('#trace .lap'), set = (p, text = 'Loading the course') => { const n = Math.round(p * 96); $('pct').textContent = n + '%'; $('step').textContent = text; lap.setAttribute('stroke-dasharray', `${n} 100`); }; set(0);
   let mine; try { mine = localStorage.car; } catch { } const [w, cs] = await Promise.all([buildWorld(scene, renderer, T, time, set), loadCars(mine)]); world = w; garage = cs; ride = cs.first;
-  models = cars.map((c, i) => garage.make({ color: i ? RIVALS[i - 1][1] : PAINTS[paint][1], lod: i > 0 })); for (const m of models) scene.add(m.root, m.blob); cast(); showroom(); const rack = garage.rack(); scene.add(rack);
+  models = cars.map((c, i) => garage.make({ color: i ? RIVALS[i - 1][1] : PAINTS[paint][1], lod: i > 0 })); for (const m of models) scene.add(m.root, m.blob); scene.add(crest = garage.emblem()); cast(); showroom(); const rack = garage.rack(); scene.add(rack);
   smoke = new Smoke(scene); sparks = new Sparks(scene); skids = new Skids(scene); glow = new StartLine(scene, T); tails = new Bars(scene, rivals.length * 4); post = new Post(renderer, cars.length); post.glass = new Glass(); await pickTime(time); resize(); cars.forEach((c, i) => models[i].sync(c, 0)); camera(.016); world.update(0, cam);
   set(1, 'Preparing graphics'); renderer.setRenderTarget(post.main); const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(null); await ready; state = 'menu'; draw(.016); renderer.getContext().finish(); scene.remove(rack);        // take the first-frame hitch now, not on the Start click
-  const b = $('go'); b.disabled = false; $('menu').inert = false; $('load').classList.add('gone'); setTimeout(() => $('load').hidden = true, 900); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; if (!invited()) open('home');
+  const b = $('go'); b.disabled = false; $('menu').inert = false; $('load').classList.add('gone'); setTimeout(() => $('load').hidden = true, 900); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; dock(); if (!invited()) open('home');
 }
 boot().catch(e => { console.error(e); window.stuck(e.message || 'a game file did not load'); });
 
