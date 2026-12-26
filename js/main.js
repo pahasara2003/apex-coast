@@ -55,7 +55,7 @@ function start() {
 function together(m) { race = m.race; at = m.at; laps = clamp(m.laps | 0, 1, 3); if (m.time !== time && TIMES[m.time]) pickTime(m.time); cast(new Map(m.people), net.seat); slots = m.slots; cars.forEach((c, i) => { c.far = net.host ? i > 0 && humans.has(seats[i]) : i > 0; }); line(clamp(m.hold, 1, 9)); }
 let hold = 0, form = []; const mix = a => a.map(v => [Math.random(), v]).sort((x, y) => x[0] - y[0]).map(x => x[1]);      // form: who is quick today, and each driver's good and bad spells: pace, phase, seconds
 const kind = c => garage.list[models[cars.indexOf(c)].worn.i];                                                 // the car a seat drives, as in cars.json
-function line(seconds) { models[0].rush(); grid(); form = mix([1, .993, .986, .979, .972]).map(k => [k, Math.random() * 6.3, 19 + Math.random() * 16]); show(null); state = 'count'; count = hold = seconds; board.lights(0); $('hint').hidden = false; camT = null; sound.start(cars.map(kind)); document.activeElement?.blur(); }
+function line(seconds) { grid(); form = mix([1, .993, .986, .979, .972]).map(k => [k, Math.random() * 6.3, 19 + Math.random() * 16]); show(null); state = 'count'; count = hold = seconds; board.lights(0); $('hint').hidden = false; camT = null; sound.start(cars.map(kind)); document.activeElement?.blur(); }
 const menu = () => { if (net?.host && net.busy) { net.busy = false; net.tell({ k: 'stop' }); net.share(); } else if (net && state !== 'menu') net.tell({ k: 'out' }); state = 'menu'; park(); board.lights(-1); board.menu(); sound.ac?.suspend(); show('menu'); open(net ? 'room' : 'home'); };
 const over = () => !net || [...humans].every(s => cars[seats.indexOf(s)].time);                                  // the results wait for the last person, not for the computer cars
 function finish() {
@@ -257,6 +257,10 @@ function showroom() {
   const now = () => { const k = garage.list[ride]; const at = k.name.indexOf(' '), name = k.name.slice(at + 1); $('carmake').textContent = k.name.slice(0, Math.max(0, at)); $('carname').textContent = name; $('carname').style.setProperty('--n', name.length);
     $('spec').replaceChildren(...[['Length', `${k.length.toFixed(2)} m`], ['Width', `${k.width.toFixed(2)} m`], ['Height', `${k.height.toFixed(2)} m`], ['Rev limit', k.sound ? `${k.sound.limit.toLocaleString('en')} rpm` : '–']].map(([a, b]) => { const d = document.createElement('div'), t = document.createElement('dt'), v = document.createElement('dd'); t.textContent = a; v.textContent = b; d.append(t, v); return d; })); };
   choices('carlist', 'car', garage.list.map((k, i) => [k.id, k.name, '#fff', garage.picture(i)]), garage.list[ride].id, id => { ride = garage.list.findIndex(k => k.id === id); models[0].wear(ride); now(); net?.rename(mycard()); }); now();
+  [...$('carlist').children].forEach((l, i) => { l.onpointerenter = () => garage.load(i).catch(() => { }); });
+}
+async function stock() {                                                                                         // fetches the other cars one by one while somebody is in the menu, so that picking one shows it in full at once; phones fetch only what is picked
+  if (small() || navigator.connection?.saveData) return; for (let i = 0; i < garage.list.length; i++) { while (state !== 'menu') await new Promise(r => setTimeout(r, 1500)); await garage.load(i).catch(() => { }); }
 }
 let visSig = '';
 function hud() {
@@ -300,7 +304,7 @@ async function boot() {
   models = cars.map((c, i) => garage.make({ color: i ? RIVALS[i - 1][1] : PAINTS[paint][1], lod: i > 0 })); for (const m of models) scene.add(m.root, m.blob); scene.add(crest = garage.emblem()); cast(); showroom(); const rack = garage.rack(); scene.add(rack);
   smoke = new Smoke(scene); sparks = new Sparks(scene); skids = new Skids(scene); glow = new StartLine(scene, T); tails = new Bars(scene, rivals.length * 4); post = new Post(renderer, cars.length); post.glass = new Glass(); await pickTime(time); resize(); cars.forEach((c, i) => models[i].sync(c, 0)); camera(.016); world.update(0, cam);
   set(1, 'Preparing graphics'); renderer.setRenderTarget(post.main); const ready = renderer.compileAsync(scene, cam); renderer.setRenderTarget(null); await ready; state = 'menu'; draw(.016); renderer.getContext().finish(); scene.remove(rack);        // take the first-frame hitch now, not on the Start click
-  const b = $('go'); b.disabled = false; $('menu').inert = false; $('load').classList.add('gone'); setTimeout(() => $('load').hidden = true, 900); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; dock(); if (!invited()) open('home');
+  const b = $('go'); b.disabled = false; $('menu').inert = false; $('load').classList.add('gone'); setTimeout(() => $('load').hidden = true, 900); b.onclick = $('again').onclick = start; $('restart').onclick = start; $('back').onclick = $('quit').onclick = menu; $('resume').onclick = resume; dock(); if (!invited()) open('home'); stock(); try { sessionStorage.removeItem('renewed'); } catch { }
 }
 boot().catch(e => { console.error(e); window.stuck(e.message || 'a game file did not load'); });
 

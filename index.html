@@ -213,8 +213,17 @@ body.touch #hud{font-size:1em}#hud,.page{left:env(safe-area-inset-left);right:en
 <section id="pause" class="sheet" hidden><div class="board" data-glass="0"><div><h2 id="halt">Paused</h2><p id="where"></p></div><div class="stack"><button id="resume" class="go">Resume</button><button id="restart" class="go alt">Restart race</button><button id="quit" class="go alt">Quit to menu</button><button class="go alt full"><span>Fullscreen</span></button><button id="tapquality" class="go alt"></button><button id="tapcam" class="go alt bytouch">Change camera</button><button id="tapback" class="go alt bytouch">Back on the road</button><button id="tapmute" class="go alt bytouch">Sound off</button><button id="tapway" class="go alt bytouch">Tilt to steer</button></div><div class="keys bykey"><kbd>W S</kbd><span>Accelerate, brake</span><kbd>A D</kbd><span>Steer</span><kbd>Space</kbd><span>Handbrake drift</span><kbd>Shift</kbd><span>Nitro</span><kbd>C</kbd><span>Camera</span><kbd>T</kbd><span>Interval or gap to leader</span><kbd>R</kbd><span>Back on the road</span><kbd>M</kbd><span>Mute</span><kbd>P</kbd><span>Pause</span><kbd>F</kbd><span>Fullscreen</span></div></div></section>
 <script>
 // A plain script, so it still runs when the game's modules cannot, and says why.
+let renewing = false;
 function stuck(reason) {
-  const go = document.getElementById('go'); if (!go.disabled) return;
+  const go = document.getElementById('go'); if (!go.disabled || renewing) return;
+  // After an update the browser may still hold old copies of some files, which do not fit the new ones, and a reload keeps them: fetch them all afresh, once, and start over
+  try {
+    if (location.protocol !== 'file:' && !/WebGL/.test(reason) && !sessionStorage.renewed) {
+      sessionStorage.renewed = 1; renewing = true; document.getElementById('step').textContent = 'Updating the game';
+      const files = performance.getEntriesByType('resource').map(e => e.name).filter(u => u.startsWith(location.origin) && /\.(js|json)$/.test(u));
+      Promise.allSettled(files.map(u => fetch(u, { cache: 'reload' }))).then(() => location.reload()); return;
+    }
+  } catch { }
   document.getElementById('pct').textContent = ''; document.getElementById('step').textContent = 'Could not start';
   document.getElementById('why').textContent = location.protocol === 'file:' ? 'The game cannot run from a file. In its folder run "python3 -m http.server 4321", then open http://localhost:4321'
     : /WebGL/.test(reason) ? 'This browser could not start WebGL. Turn on hardware acceleration in its settings, then reload.' : 'Reload to try again. Reason: ' + reason;

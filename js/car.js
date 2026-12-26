@@ -17,7 +17,7 @@ const OWN = { Paint: 'paint', Glass: 'glass', Brakelight: 'brake', Headlight: 'l
 export async function loadCars(wish) {                                                                         // wish: id of the car the player drives
   const file = async f => { const r = await fetch('assets/cars/' + f); if (!r.ok) throw new Error(`${f} did not load`); return r; }, open = f => new GLTFLoader().loadAsync('assets/cars/' + f).then(g => { g.scene.updateMatrixWorld(true); g.scene.traverse(m => m.geometry?.computeBoundingSphere()); return g.scene; });
   const [list, logos] = await Promise.all(['cars.json', 'logos.json'].map(async f => (await file(f)).json())), first = Math.max(0, list.findIndex(k => k.id === wish)), std = (o, x = AO) => tune(new THREE.MeshStandardMaterial(o), x), phy = (o, x = AO) => tune(new THREE.MeshPhysicalMaterial(o), x);
-  const full = [], load = i => full[i] ||= open(list[i].id + '.glb').then(g => full[i] = g, e => { full[i] = null; throw e; });                                    // a promise while it loads, then the model itself
+  const full = [], load = async i => full[i] ||= open(list[i].id + '.glb').then(g => full[i] = g, e => { full[i] = null; throw e; });                                    // a promise while it loads, then the model itself
   const [light] = await Promise.all([Promise.all(list.map(k => open(k.id + '_lo.glb'))), load(first), document.fonts.load('700 62px "Apex Condensed"')]);
   const twill = Object.assign(document.createElement('canvas'), { width: 32, height: 32 }), c = twill.getContext('2d');
   for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { c.fillStyle = (x + y) % 4 < 2 ? '#4a4d50' : '#191a1c'; c.fillRect(x * 4, y * 4, 4, 4); }
@@ -96,8 +96,7 @@ export async function loadCars(wish) {                                          
       flame.geometry = flameG[i]; pool.position.set(0, .03 - CG, mid + half[1] + 10.5); pool.scale.set(7, 1, 22); tail.position.set(0, .03 - CG, mid - half[1] - 2.1); tail.scale.set(1.53 * half[0] * 2, 1, 3.6); blob.scale.set(half[0] / 1.12, 1, half[1] / 2.2); root.add(shell);
     }
     return { root, blob, brake, get lamps() { return list[worn.i].lamps; }, get worn() { return worn; }, get plate() { return said || 'APX 07'; }, night(on) { pool.visible = lod && on > 4; tail.visible = on > 4; this.dim = on > 4; marks.emissiveIntensity = on > 4 ? .7 : 0; }, name(t) { said = t; sign(); }, paint: c => paint.color.set(c),
-      wear(i) { if (i === want) return; want = i; if (lod) return put(i, false); if (full[i]?.isObject3D) return put(i, true); load(i).then(() => want === i && put(i, true), () => { if (want === i) { put(i, false); want = -1; } }); },       // the old car stands until the new one has arrived; without a connection the light one has to do, and picking it again tries again
-      rush() { if (!worn || want >= 0 && worn.i !== want) put(want, false); },                                    // the race starts before it is here
+      wear(i) { if (i === want) return; want = i; const whole = !lod && !!full[i]?.isObject3D; put(i, whole); if (!lod && !whole) load(i).then(() => want === i && put(i, true), () => { if (want === i) want = -1; }); },       // the light car stands in at once until the full one has arrived; without a connection it has to do, and picking it again tries again
       turn(a) { q.setFromAxisAngle(Y, a); root.quaternion.multiply(q); blob.quaternion.multiply(q); blob.position.sub(root.position).applyQuaternion(q).add(root.position); },                      // on the menu's turntable
       sync(car, time) {
       root.position.copy(car.p); root.quaternion.copy(car.q); root.userData.wheels = car.wheels;
@@ -107,5 +106,5 @@ export async function loadCars(wish) {                                          
       car.T.ground(car.p.x, car.p.z, car.idx, g); up.set(g.nx, g.ny, g.nz); const h = car.p.y - CG - g.h, yaw = Math.atan2(2 * (car.q.x * car.q.z + car.q.w * car.q.y), 1 - 2 * (car.q.x ** 2 + car.q.y ** 2)), dx = Math.sin(yaw) * mid, dz = Math.cos(yaw) * mid; blob.visible = h < 2.2; blob.material.opacity = Math.max(0, 1 - h / 1.6) * .92; blob.position.set(car.p.x + dx, g.h + .02 - (g.nx * dx + g.nz * dz) / g.ny, car.p.z + dz); blob.quaternion.setFromUnitVectors(Y, up).multiply(q.setFromAxisAngle(Y, yaw));
     } };
   }
-  return { list, shapes, first, make, picture, rack, emblem };
+  return { list, shapes, first, make, picture, rack, emblem, load };
 }
