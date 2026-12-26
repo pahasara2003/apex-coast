@@ -3,6 +3,9 @@
 import { Vector3, Quaternion } from '../vendor/three.module.min.js';
 export const SEATS = 6;
 const VERSION = 2, PREFIX = 'apexcoast-', SIZE = 20, SILENT = 9, WAIT = 20;                                   // SILENT: seconds without a word before somebody counts as gone
+// Finding a way to each other: the first two tell a browser its public address, which is enough on most networks. Where direct connections are blocked, the relay passes everything on.
+// Its login is public by nature, as every player's browser needs it; it opens nothing but a small free monthly allowance (Metered, 500 MB) and can be replaced in their dashboard.
+const HELP = { iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }, { urls: [':80', ':80?transport=tcp', ':443'].map(p => 'turn:global.relay.metered.ca' + p).concat('turns:global.relay.metered.ca:443?transport=tcp'), username: 'ff80c31fe12ef773aa160001', credential: 'R3dhCpGCf+uZ1nf3' }] };
 export const now = () => performance.now() / 1000;
 // Names come from other people's browsers and end up on the page: no markup, no control characters, twelve letters at most
 export const tidy = s => [...String(s ?? '').normalize('NFC').replace(/[\p{C}<>&"]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 12).join('').trim();
@@ -27,14 +30,27 @@ export function unpack(buf) {
   if (!(buf instanceof ArrayBuffer) || buf.byteLength % 4 || buf.byteLength > 4 * (2 + SEATS * SIZE)) return null; const f = new Float32Array(buf), n = (f.length - 2) / SIZE; if (n < 1 || n % 1 || !f.every(x => Math.abs(x) < 1e5)) return null;
   return { race: f[0], clock: f[1], cars: Array.from({ length: n }, (_, i) => { const a = f.subarray(2 + i * SIZE); return { seat: a[0], p: a.subarray(1, 4), q: a.subarray(4, 8), v: a.subarray(8, 11), w: a.subarray(11, 14), steer: a[14], gas: a[15], brake: a[16], flags: a[17], nitro: a[18], prog: a[19] }; }) };
 }
-// A car driven elsewhere runs the same physics here with the same controls. Each report says where it really was; the difference is worked off over a few frames so nothing jumps.
-const P = new Vector3, Q = new Quaternion, S = new Quaternion;
-export function follow(c, r, age) {
-  c.v.fromArray(r.v); c.w.fromArray(r.w); P.fromArray(r.p).addScaledVector(c.v, age); S.set(c.w.x * age / 2, c.w.y * age / 2, c.w.z * age / 2, 1).normalize(); Q.fromArray(r.q).normalize().premultiply(S);
-  Object.assign(c.in, { steer: r.steer, gas: r.gas, brake: r.brake, hand: !!(r.flags & 1), nitro: !!(r.flags & 2) }); c.parked = !!(r.flags & 4); c.nitro = r.nitro; c.prog = r.prog + c.fwd * age;
-  c.off ||= new Vector3; c.aim ||= new Quaternion; c.off.subVectors(P, c.p); c.aim.copy(Q); c.late = .25; if (c.off.lengthSq() > 64) { c.p.copy(P); c.q.copy(Q); c.off.set(0, 0, 0); c.idx = c.T.nearest(P.x, P.z); }
+// A car driven elsewhere runs the same physics here with the same controls. A report says where it really was a moment ago; it is held against where the copy was at that moment,
+// and only the difference is worked off, over a few frames. So a report may come late, up to a second and a half, and nothing is pulled back or jumps.
+const SOFT = 8, PAST = 1.5, D = new Vector3, S = new Quaternion, Q = new Quaternion, E = new Quaternion;
+export function follow(c, r, sent, clock) {                                                                    // sent, clock: when the report left and what time it is now
+  const age = clock - sent, L = c.past || [], k = L.findLastIndex(o => o.t <= sent), o = L[k], n = L[k + 1]; c.off ||= new Vector3; c.turn ||= new Quaternion;
+  Object.assign(c.in, { steer: r.steer, gas: r.gas, brake: r.brake, hand: !!(r.flags & 1), nitro: !!(r.flags & 2) }); c.parked = !!(r.flags & 4); c.nitro = r.nitro; Q.fromArray(r.q).normalize();
+  if (o && n) {
+    const f = (sent - o.t) / (n.t - o.t), dv = o.v.clone().lerp(n.v, f).negate().add(D.fromArray(r.v)), dw = o.w.clone().lerp(n.w, f).negate().add(D.fromArray(r.w)), dp = o.p.clone().lerp(n.p, f).negate().add(D.fromArray(r.p)), dg = r.prog - o.g - (n.g - o.g) * f; E.copy(o.q).slerp(n.q, f).invert().premultiply(Q);
+    const mend = x => { x.v.add(dv); x.w.add(dw); x.q.premultiply(E); }; for (const x of L.splice(0, L.length, ...L.slice(k + 1))) if (x.t > sent) { mend(x); x.p.add(dp).addScaledVector(dv, x.t - sent); x.g += dg; }     // the copy's past is put right too, or the next report would find the same difference again
+    c.v.add(dv); c.w.add(dw); c.turn.premultiply(E); c.off.add(dp).addScaledVector(dv, age); c.prog += dg;
+  } else {                                                                                                     // nothing to compare with, at the start of a race: straight on from the report
+    const a = Math.max(-.4, Math.min(.4, age)); c.v.fromArray(r.v); c.w.fromArray(r.w); c.off.fromArray(r.p).addScaledVector(c.v, a).sub(c.p); c.turn.copy(c.q).invert().premultiply(Q).premultiply(S.set(c.w.x * a / 2, c.w.y * a / 2, c.w.z * a / 2, 1).normalize()); c.prog = r.prog + c.fwd * a; c.past = null;
+  }
+  if (c.off.lengthSq() > 64) { c.p.add(c.off); c.q.premultiply(c.turn); c.off.set(0, 0, 0); c.turn.identity(); c.past = null; c.idx = c.T.nearest(c.p.x, c.p.z); }
 }
-export function settle(c, h) { if (!(c.late > 0)) return; c.late -= h; const k = Math.min(1, h * 12); c.p.addScaledVector(c.off, k); c.off.multiplyScalar(1 - k); c.q.slerp(c.aim, k); }
+const NONE = new Quaternion;
+export function settle(c, h, clock) {
+  if (!c.off) return; const k = Math.min(1, h * SOFT); c.p.addScaledVector(c.off, k); c.off.multiplyScalar(1 - k); S.copy(NONE).slerp(c.turn, k); c.q.premultiply(S); c.turn.multiply(S.invert());
+  let L = c.past ||= []; if (L.at(-1)?.t > clock) L.length = 0; if (L.length && clock - L.at(-1).t < .015) return; if (L[0]?.t < clock - PAST) L.shift();
+  L.push({ t: clock, p: c.p.clone().add(c.off), q: c.turn.clone().multiply(c.q), v: c.v.clone(), w: c.w.clone(), g: c.prog });
+}
 
 let script = null;
 const load = () => script ||= globalThis.Peer ? Promise.resolve() : new Promise((ok, no) => { document.head.append(Object.assign(document.createElement('script'), { src: 'vendor/peerjs.min.js', onload: ok, onerror: () => { script = null; no(); } })); });
@@ -43,7 +59,7 @@ function ticker(fn) { try { const w = new Worker(URL.createObjectURL(new Blob(['
 
 export class Room {
   // on: change() somebody came, went or changed; closed(why); start(message); sector(message); cars(report, from); out(seat); stop(); tick()
-  constructor(me, on, cars = 1, paints = 1) { Object.assign(this, { me, on, cars, paints, seat: 0, host: false, id: '', people: new Map, links: new Map, set: {}, busy: false, ready: false, gone: false, offset: 0, rtt: Infinity, asked: 0 }); }
+  constructor(me, on, cars = 1, paints = 1) { Object.assign(this, { me, on, cars, paints, seat: 0, host: false, id: '', people: new Map, links: new Map, set: {}, busy: false, ready: false, gone: false, offset: 0, rtt: Infinity, asked: 0, pongs: 0 }); }
   async begin(id) {
     this.host = !id; this.id = id || ''; this.since = now(); this.stopTick = ticker(() => this.beat());
     try { await load(); } catch { return this.fail('The connection part of the game did not load. Check your internet and try again.'); } if (!this.gone) this.meet();
@@ -52,7 +68,7 @@ export class Room {
   meet() {
     const tries = this.tries = [], more = () => {
       if (this.peer || this.gone) return; if (now() - this.since > WAIT) return this.fail('The server that connects players does not answer. Check your internet or try again in a minute.');
-      const id = newRoom(), peer = new globalThis.Peer(PREFIX + id); tries.push(peer); setTimeout(more, 3000);
+      const id = newRoom(), peer = new globalThis.Peer(PREFIX + id, { config: HELP }); tries.push(peer); setTimeout(more, 3000);
       peer.on('open', () => {
         if (this.gone || this.peer) { if (this.peer !== peer) peer.destroy(); return; } this.peer = peer; this.since = now(); for (const p of tries) if (p !== peer) p.destroy();
         if (this.host) { this.id = id; this.ready = true; this.people.set(0, this.card(this.me, 0)); this.on.change(); } else this.link(peer.connect(PREFIX + this.id, { reliable: true, serialization: 'json' }), 0);
@@ -84,7 +100,7 @@ export class Room {
   }
   // What guests take from the host
   obey(l, m) {
-    if (m.k === 'pong') { const t = now(), rtt = t - m.a; if (rtt < this.rtt) { this.rtt = rtt; this.offset = m.b - (m.a + t) / 2; } }
+    if (m.k === 'pong') { this.pongs++; const t = now(), rtt = t - m.a; if (rtt < this.rtt) { this.rtt = rtt; this.offset = m.b - (m.a + t) / 2; } }
     else if (m.k === 'room') { this.seat = m.you; this.people = new Map(m.people.map(([s, c]) => [s, this.card(c, s)])); this.set = m.set; this.busy = !!m.busy; this.ready = true; this.on.change(); }
     else if (m.k === 'no') this.fail(String(m.why).slice(0, 120)); else if (m.k === 'start') this.on.start(m); else if (m.k === 'sector') this.on.sector(m); else if (m.k === 'out') this.on.out(m.seat); else if (m.k === 'stop') this.on.stop();
   }
@@ -99,7 +115,7 @@ export class Room {
   drop(l) { if (this.gone || !this.links.delete(l.conn)) return; l.conn.close(); if (!this.host) return this.fail(this.ready ? 'The connection to the host was lost.' : 'Could not connect. One of the two networks blocks direct connections; another network, such as a phone hotspot, often works.'); if (l.seat !== null) { this.people.delete(l.seat); this.out(l.seat); this.share(); } }
   beat() {
     const t = now(); if (!this.host && !this.ready && this.links.size && t - this.since > WAIT) return this.fail('Could not connect. One of the two networks blocks direct connections; another network, such as a phone hotspot, often works.');
-    if (!this.host && this.ready && t - this.asked > (this.rtt < 1e3 ? 1.5 : .2)) { this.asked = t; this.tell({ k: 'ping', a: t }); } for (const l of [...this.links.values()]) if (l.conn.open && t - l.heard > SILENT) this.drop(l); if (!this.gone) this.on.tick();
+    if (!this.host && this.ready && t - this.asked > (this.pongs < 10 ? .2 : 1.5)) { this.asked = t; this.tell({ k: 'ping', a: t }); } for (const l of [...this.links.values()]) if (l.conn.open && t - l.heard > SILENT) this.drop(l); if (!this.gone) this.on.tick();
   }
   fail(why) { if (this.gone) return; this.close(); this.on.closed(why); }
   close() { this.gone = true; this.stopTick?.(); for (const l of this.links.values()) l.conn.close(); this.links.clear(); for (const p of this.tries || []) p.destroy(); }

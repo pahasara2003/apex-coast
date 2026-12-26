@@ -54,7 +54,7 @@ Up to six people fit in a room, and every seat without a person gets a computer 
 
 - There is no pause: `P` opens the menu while the race goes on. If somebody leaves, a computer driver takes over their car. If the host leaves, the others race on by themselves and the room closes.
 - The browsers connect straight to each other through [PeerJS](https://peerjs.com), whose free public server only introduces them. Players in a room can therefore see each other's IP address, so share links with people you know.
-- Some mobile, school and office networks block direct connections. The game says so after 20 seconds; another network usually helps.
+- Some home, mobile, school and office networks block direct connections. Then the race goes through a relay, [Open Relay](https://www.metered.ca/tools/openrelay/) by Metered, with a small free monthly allowance; its login is `HELP` in `js/net.js`. If that fails too, the game says so after 20 seconds, and another network usually helps.
 
 ### On screen
 

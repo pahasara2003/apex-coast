@@ -11,9 +11,15 @@ const T = buildTrack(), a = new Car(T, 'a'), b = new Car(T, 'b'); a.reset(400, -
 const bad = [new ArrayBuffer(0), new ArrayBuffer(90), new ArrayBuffer(4e4), 'text', null, new Float32Array(22).fill(NaN).buffer, new Float32Array(22).fill(1e9).buffer]; for (const x of bad) assert.equal(unpack(x), null);
 // a drives here; b is its copy in another browser, fed 25 reports a second that arrive 80 ms late, one in five lost
 const post = []; let worst = 0, jump = 0, heard = 0; const was = b.p.clone();
-for (let i = 0, clock = 0; i < 240 * 12; i++) { clock += H; a.in.steer = Math.sin(clock * 1.3) * .25; a.step(); a.prog += a.advance; if (i % 10 === 0 && i % 50) post.push([clock + .08, pack(3, clock, [[4, a]])]); while (post[0]?.[0] <= clock) { const r = unpack(post.shift()[1]); assert.equal(r.race, 3); assert.equal(r.cars[0].seat, 4); follow(b, r.cars[0], clock - r.clock); heard++; }
-  settle(b, H); b.step(); b.prog += b.advance; if (clock > 1) { worst = Math.max(worst, b.p.distanceTo(a.p)); jump = Math.max(jump, Math.abs(b.p.distanceTo(was) - b.v.length() * H)); } was.copy(b.p); }
+for (let i = 0, clock = 0; i < 240 * 12; i++) { clock += H; a.in.steer = Math.sin(clock * 1.3) * .25; a.step(); a.prog += a.advance; if (i % 10 === 0 && i % 50) post.push([clock + .08, pack(3, clock, [[4, a]])]); while (post[0]?.[0] <= clock) { const r = unpack(post.shift()[1]); assert.equal(r.race, 3); assert.equal(r.cars[0].seat, 4); follow(b, r.cars[0], r.clock, clock); heard++; }
+  settle(b, H, clock); b.step(); b.prog += b.advance; if (clock > 1) { worst = Math.max(worst, b.p.distanceTo(a.p)); jump = Math.max(jump, Math.abs(b.p.distanceTo(was) - b.v.length() * H)); } was.copy(b.p); }
 assert(heard > 200 && worst < 1.2 && jump < .12, `copy off by ${worst}, jumps ${jump}`); assert(Math.abs(a.prog - b.prog) < 1.5); console.log(`ok   a car seen from another browser is at most ${worst.toFixed(2)} m off, uneven steps under ${(jump * 100).toFixed(1)} cm`);
+
+{ // a phone's connection that stands still for 0.7 s now and then and delivers everything at once afterwards
+  a.reset(400, -2, 50); a.prog = 400 - T.startS; b.reset(400, -2, 50); b.prog = a.prog; b.past = null; b.off.set(0, 0, 0); b.turn.identity(); const post = [], was = b.p.clone(); let last = -1, jump = 0, off = 0;
+  for (let i = 0, clock = 0; i < 240 * 12; i++) { clock += H; a.in.steer = Math.sin(clock * 1.3) * .25; a.step(); a.prog += a.advance; const q = clock % 3; if (i % 10 === 0) post.push([Math.max(clock + .1, q > 1.5 && q < 2.2 ? clock - q + 2.2 : 0), pack(3, clock, [[4, a]])]); while (post[0]?.[0] <= clock) { const r = unpack(post.shift()[1]); if (r.clock > last) follow(b, r.cars[0], last = r.clock, clock); }
+    settle(b, H, clock); b.step(); b.prog += b.advance; if (clock > 1) { off = Math.max(off, b.p.distanceTo(a.p)); jump = Math.max(jump, Math.abs(b.p.distanceTo(was) - b.v.length() * H)); } was.copy(b.p); }
+  assert(jump < .15 && off < 6, `after a stall it jumps ${jump}, off by ${off}`); assert(Math.abs(a.prog - b.prog) < 1.5); console.log(`ok   stalls of 0.7 s: uneven steps under ${(jump * 100).toFixed(1)} cm, at most ${off.toFixed(1)} m off meanwhile`); }
 
 // The host's rules, with stand-in connections
 const sent = [], seen = [], fake = () => ({ open: true, closed: false, send(m) { sent.push([this, m]); }, close() { this.closed = true; } }), on = new Proxy({}, { get: (_, k) => (...x) => seen.push([k, ...x]) });
