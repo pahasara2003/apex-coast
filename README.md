@@ -40,7 +40,7 @@ Under **Settings** or in the pause menu you can switch from arrows to tilting th
 
 The picture adapts its resolution to the computer. Under **Settings** or in the pause menu, **High** keeps it at 90 % or more at the price of frame rate, and **Smooth** lets it go lower than **Auto** does.
 
-The computer drivers are Gandalf, Voldemort, Heisenberg, Harry Potter and Dumbledore. Every race deals out their pace and their places on the grid afresh, and each has good and bad spells on the way, so the one to beat is not always the same.
+The computer drivers are Mike, Mr. Fring, Heisenberg, Pinkman and Saul. Every race deals out their pace and their places on the grid afresh, and each has good and bad spells on the way, so the one to beat is not always the same.
 
 Drifting, jumps, slipstreaming, close passes and taking rivals out all refill the nitro.
 

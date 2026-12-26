@@ -14,7 +14,7 @@ import { Room, SEATS, tidy, roomIn, deal, rides, pack, follow, settle } from './
 
 const $ = i => document.getElementById(i), V3 = THREE.Vector3, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PAINTS = [['Signal red', '#a80c0c', '#ee3b30'], ['Tangerine', '#cc3a02', '#ff7a2e'], ['Racing yellow', '#e0b000', '#ffdc2e'], ['Acid lime', '#7d9a05', '#b4d62a'], ['Lagoon', '#03606e', '#1fb3c4'], ['Deep blue', '#07204f', '#3f74dd'], ['Salt white', '#d9dcdc', '#cfd5da'], ['Jet black', '#07080a', '#8b93a0']];     // name, paint, and the brighter tone that stands for it on screen
-const RIVALS = [['Gandalf', '#c9cdd0', '#e6ebf0'], ['Voldemort', '#0d1013', '#7b8596'], ['Heisenberg', '#d08a00', '#f5ae1b'], ['Harry Potter', '#0b3f8f', '#4f94ff'], ['Dumbledore', '#4c0f52', '#d071dc']];
+const RIVALS = [['Mike', '#c9cdd0', '#e6ebf0'], ['Mr. Fring', '#0d1013', '#7b8596'], ['Heisenberg', '#d08a00', '#f5ae1b'], ['Pinkman', '#0b3f8f', '#4f94ff'], ['Saul', '#4c0f52', '#d071dc']];
 
 const TIMES = { day: 'Day', golden: 'Golden hour', night: 'Night' }; let time = 'golden'; try { time = TIMES[localStorage.time] ? localStorage.time : time; } catch { }
 let myName = '', paint = 0; try { myName = tidy(localStorage.name); paint = Math.max(0, PAINTS.findIndex(p => p[1] === localStorage.paint)); } catch { }

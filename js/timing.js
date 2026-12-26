@@ -27,9 +27,9 @@ export class Timing {
   delta(c, clock) { const d = c.prog - c.lap * this.len, r = this.record?.tr; if (!r || d < 0 || c.time) return null; const x = Math.min(r.length - 1.001, d / STEP), i = Math.floor(x); return clock - c.lapStart - (r[i] + (r[i + 1] - r[i]) * (x - i)); }
   grade(c, n, t) { return t <= this.best[n] + 1e-6 ? 'best' : t <= Math.min(this.record?.sec[n] ?? Infinity, ...c.sec.filter((_, i) => i % 3 === n)) + 1e-6 ? 'own' : 'slow'; }                  // purple, green or yellow, as on a timing screen
   order(cars) { return [...cars].sort((a, b) => (a.time || 1e9) - (b.time || 1e9) || b.prog - a.prog); }
-  // Places through the race for the chart: one row per car, [distance, place] wherever the place changes
+  // Places through the race for the chart: one row per car, [distance, place] wherever the place changes. Cars that pass a post in the same instant stand as in the running order, and the last point is the result itself
   history(cars) {
-    const last = Math.floor((this.len * this.laps + BACK) / STEP), rows = cars.map(() => []); for (let k = Math.ceil(BACK / STEP); k <= last; k += 2) cars.forEach((c, i) => { if (c.k < k) return; const place = 1 + cars.filter(o => o !== c && o.k >= k && o.tr[k] < c.tr[k]).length, r = rows[i], p = r.at(-1), x = k * STEP - BACK; if (!p || p[1] !== place || k + 2 > last) { if (p && p[1] !== place) r.push([x - 2 * STEP, p[1]]); r.push([x, place]); } });
-    return rows;
+    const last = Math.floor((this.len * this.laps + BACK) / STEP), rows = cars.map(() => []), rank = new Map(this.order(cars).map((c, i) => [c, i])); for (let k = Math.ceil(BACK / STEP); k <= last; k += 2) cars.forEach((c, i) => { if (c.k < k) return; const place = 1 + cars.filter(o => o !== c && o.k >= k && (o.tr[k] < c.tr[k] || o.tr[k] === c.tr[k] && rank.get(o) < rank.get(c))).length, r = rows[i], p = r.at(-1), x = k * STEP - BACK; if (!p || p[1] !== place || k + 2 > last) { if (p && p[1] !== place) r.push([x - 2 * STEP, p[1]]); r.push([x, place]); } });
+    cars.forEach((c, i) => { if (c.time && rows[i].length) rows[i].push([this.len * this.laps, rank.get(c) + 1]); }); return rows;
   }
 }
